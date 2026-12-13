@@ -6,6 +6,8 @@ name: chess-arena
 services:
   postgres:
     image: postgres:17-alpine
+    # The password default below is a local-development placeholder, not a secret: this database is reachable only
+    # on the Compose network (no host port is published). Set POSTGRES_PASSWORD in .env for anything else.
     environment:
       POSTGRES_DB: chess_arena
       POSTGRES_USER: ${POSTGRES_USER:-chess_arena}

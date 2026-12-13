@@ -4,6 +4,7 @@ spring:
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/chess_arena}
     username: ${DATABASE_USERNAME:chess_arena}
+    # Local-development placeholder; Docker Compose and Kubernetes always supply DATABASE_PASSWORD.
     password: ${DATABASE_PASSWORD:chess_arena}
     hikari:
       maximum-pool-size: 10
