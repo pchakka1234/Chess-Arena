@@ -103,13 +103,26 @@ public class GameService {
         return games.findById(id).orElseThrow(() -> ApiException.notFound("Game not found"));
     }
 
+    /**
+     * A game as seen by a viewer. Games are private to their players: anyone else gets the same 404 as for a game that
+     * does not exist, so ids cannot be probed. Online opponents find a waiting game through its room code instead.
+     */
+    @Transactional(readOnly = true)
+    public Game getForPlayer(UUID id, String playerHash) {
+        Game game = get(id);
+        if (playerHash == null || seatsOf(game, playerHash).isEmpty()) {
+            throw ApiException.notFound("Game not found");
+        }
+        return game;
+    }
+
     @Transactional(readOnly = true)
     public List<GameMove> history(UUID gameId) {
         return moves.findByGameIdOrderByPlyAsc(gameId);
     }
 
     @Transactional
-    public Game move(UUID id, String uci, int expectedPly, String playerHash) {
+    public Game move(UUID id, String uci, int expectedPly, Long expectedVersion, String playerHash) {
         Game game = get(id);
         Instant now = clock.instant();
 
@@ -121,7 +134,7 @@ public class GameService {
             }
         }
         requireActive(game);
-        requireCurrent(game, expectedPly);
+        requireCurrent(game, expectedPly, expectedVersion);
         if (flagIfOutOfTime(game, now)) {
             return save(game, now);
         }
@@ -149,14 +162,14 @@ public class GameService {
 
     /** Takes back the last move (local) or the last full turn so it is the human's move again (computer). */
     @Transactional
-    public Game undo(UUID id, int expectedPly, String playerHash) {
+    public Game undo(UUID id, int expectedPly, Long expectedVersion, String playerHash) {
         Game game = get(id);
         Instant now = clock.instant();
         if (game.getMode() == GameMode.ONLINE) {
             throw ApiException.conflict("UNDO_NOT_ALLOWED", "Takebacks are not available in online games");
         }
         requireActive(game);
-        requireCurrent(game, expectedPly);
+        requireCurrent(game, expectedPly, expectedVersion);
         requireSeat(game, PieceColor.WHITE, playerHash, "NOT_YOUR_GAME", "You are not playing in this game");
         if (flagIfOutOfTime(game, now)) {
             return save(game, now);
@@ -296,6 +309,67 @@ public class GameService {
         return save(game, now);
     }
 
+    /**
+     * Online rematch. The first player to ask records the request; when the other player asks too (accepts), a new
+     * game is created with colours swapped and the same time control, and the original game links to it. Only the
+     * two players can ask, and the original game's moves and result are never touched.
+     */
+    @Transactional
+    public Game requestRematch(UUID id, String playerHash) {
+        Game game = getForPlayer(id, playerHash);
+        requireOnlineFinished(game);
+        if (game.getRematchGameId() != null) {
+            return game;
+        }
+        if (game.isRematchDeclined()) {
+            throw ApiException.conflict("REMATCH_DECLINED", "Your opponent declined the rematch");
+        }
+        PieceColor seat = seatsOf(game, playerHash).iterator().next();
+        Instant now = clock.instant();
+        if (game.getRematchOfferedBy() == null) {
+            game.setRematchOfferedBy(seat);
+            return save(game, now);
+        }
+        if (game.getRematchOfferedBy() == seat) {
+            return game;
+        }
+        Game next = new Game(UUID.randomUUID(), GameMode.ONLINE, ChessRules.STANDARD_START_FEN, now);
+        next.setWhiteName(game.getBlackName());
+        next.setBlackName(game.getWhiteName());
+        next.setWhitePlayerHash(game.getBlackPlayerHash());
+        next.setBlackPlayerHash(game.getWhitePlayerHash());
+        next.setRoomCode(newRoomCode());
+        if (game.isTimed()) {
+            next.setInitialTimeMs(game.getInitialTimeMs());
+            next.setIncrementMs(game.getIncrementMs());
+            next.setTimeMs(PieceColor.WHITE, game.getInitialTimeMs());
+            next.setTimeMs(PieceColor.BLACK, game.getInitialTimeMs());
+        }
+        games.save(next);
+        game.setRematchGameId(next.getId());
+        game.setRematchOfferedBy(null);
+        return save(game, now);
+    }
+
+    @Transactional
+    public Game declineRematch(UUID id, String playerHash) {
+        Game game = getForPlayer(id, playerHash);
+        requireOnlineFinished(game);
+        PieceColor seat = seatsOf(game, playerHash).iterator().next();
+        if (game.getRematchOfferedBy() == null || game.getRematchOfferedBy() == seat || game.getRematchGameId() != null) {
+            throw ApiException.conflict("NO_REMATCH_OFFER", "There is no rematch request to decline");
+        }
+        game.setRematchOfferedBy(null);
+        game.setRematchDeclined(true);
+        return save(game, clock.instant());
+    }
+
+    private static void requireOnlineFinished(Game game) {
+        if (game.getMode() != GameMode.ONLINE || game.getStatus() != GameStatus.FINISHED) {
+            throw ApiException.conflict("REMATCH_NOT_AVAILABLE", "A rematch can be requested once an online game has finished");
+        }
+    }
+
     @Transactional(readOnly = true)
     public Game findRoom(String roomCode) {
         return games.findByRoomCode(roomCode.trim().toUpperCase())
@@ -414,8 +488,13 @@ public class GameService {
         }
     }
 
-    private static void requireCurrent(Game game, int expectedPly) {
-        if (expectedPly != game.getPlyCount()) {
+    /**
+     * The ply alone is not enough: after an undo and a different move the game is back at the same ply in another
+     * position. The version changes on every update, so a client that sends it can never act on a position it has not
+     * seen. The ply check stays for clients that do not send a version.
+     */
+    private static void requireCurrent(Game game, int expectedPly, Long expectedVersion) {
+        if (expectedPly != game.getPlyCount() || (expectedVersion != null && expectedVersion != game.getVersion())) {
             throw ApiException.conflict("STALE_STATE", "The game has moved on since you last saw it. Showing the latest position.");
         }
     }

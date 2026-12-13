@@ -233,6 +233,30 @@ class GameApiIntegrationTest {
         }
 
         @Test
+        void rejectsAMoveForAPositionThatWasUndoneAndReplayedToTheSamePly() throws Exception {
+            String token = newToken();
+            String id = createLocal(token).path("id").asString();
+            JsonNode afterE4 = move(id, token, "e2e4", 0).body();
+            long seenVersion = afterE4.path("version").asLong();
+
+            // Elsewhere (another tab), the move is taken back and a different one is played: same ply, new position.
+            assertThat(call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 1)).status()).isEqualTo(200);
+            JsonNode afterD4 = move(id, token, "d2d4", 0).body();
+            assertThat(afterD4.path("ply").asInt()).isEqualTo(1);
+            assertThat(afterD4.path("version").asLong()).isGreaterThan(seenVersion);
+
+            // The first tab still believes 1. e4 was played. Its ply matches, but its version does not.
+            Response stale = call(post("/api/games/{id}/moves", id), token,
+                    java.util.Map.of("uci", "e7e5", "expectedPly", 1, "expectedVersion", seenVersion));
+            assertThat(stale.status()).isEqualTo(409);
+            assertThat(stale.code()).isEqualTo("STALE_STATE");
+
+            Response current = call(post("/api/games/{id}/moves", id), token,
+                    java.util.Map.of("uci", "d7d5", "expectedPly", 1, "expectedVersion", afterD4.path("version").asLong()));
+            assertThat(current.status()).isEqualTo(200);
+        }
+
+        @Test
         void treatsARetriedMoveAsIdempotent() throws Exception {
             String token = newToken();
             String id = createLocal(token).path("id").asString();
@@ -496,6 +520,88 @@ class GameApiIntegrationTest {
     }
 
     @Nested
+    class Privacy {
+
+        @Test
+        void gamesAndTheirPgnAreVisibleOnlyToTheirPlayers() throws Exception {
+            String owner = newToken();
+            String stranger = newToken();
+            String id = createLocal(owner).path("id").asString();
+            move(id, owner, "e2e4", 0);
+
+            assertThat(call(get("/api/games/{id}", id), owner, null).status()).isEqualTo(200);
+            // A stranger gets the same answer as for a game that does not exist.
+            Response other = call(get("/api/games/{id}", id), stranger, null);
+            assertThat(other.status()).isEqualTo(404);
+            assertThat(call(get("/api/games/{id}", id), null, null).status()).isEqualTo(401);
+            assertThat(call(get("/api/games/{id}/pgn", id), stranger, null).status()).isEqualTo(404);
+            assertThat(call(get("/api/games/{id}/legal-moves", id), stranger, null).status()).isEqualTo(404);
+            assertThat(call(post("/api/games/{id}/flag", id), stranger, null).status()).isEqualTo(404);
+        }
+    }
+
+    @Nested
+    class Rematch {
+
+        private String[] finishedOnlineGame(String host, String guest) throws Exception {
+            JsonNode created = call(post("/api/games"), host, java.util.Map.of("mode", "ONLINE", "playerName", "Host", "color", "WHITE",
+                    "timeControl", java.util.Map.of("initialSeconds", 180, "incrementSeconds", 2))).body();
+            String id = created.path("id").asString();
+            call(post("/api/rooms/{code}/join", created.path("roomCode").asString()), guest, java.util.Map.of("playerName", "Guest"));
+            assertThat(call(post("/api/games/{id}/resign", id), guest, null).status()).isEqualTo(200);
+            return new String[] {id};
+        }
+
+        @Test
+        void bothPlayersMustAgreeAndColoursAreSwapped() throws Exception {
+            String host = newToken();
+            String guest = newToken();
+            String id = finishedOnlineGame(host, guest)[0];
+
+            JsonNode asked = call(post("/api/games/{id}/rematch", id), host, null).body();
+            assertThat(asked.path("rematchOfferedBy").asString()).isEqualTo("WHITE");
+            assertThat(asked.path("rematchGameId").isNull()).isTrue();
+            // Asking twice changes nothing; strangers cannot ask.
+            assertThat(call(post("/api/games/{id}/rematch", id), host, null).body().path("rematchGameId").isNull()).isTrue();
+            assertThat(call(post("/api/games/{id}/rematch", id), newToken(), null).status()).isEqualTo(404);
+            // The requester cannot decline their own request.
+            assertThat(call(post("/api/games/{id}/rematch/decline", id), host, null).code()).isEqualTo("NO_REMATCH_OFFER");
+
+            JsonNode accepted = call(post("/api/games/{id}/rematch", id), guest, null).body();
+            String nextId = accepted.path("rematchGameId").asString();
+            assertThat(nextId).isNotBlank();
+            assertThat(accepted.path("status").asString()).isEqualTo("FINISHED");
+            assertThat(accepted.path("result").asString()).isEqualTo("WHITE_WIN");
+
+            JsonNode next = call(get("/api/games/{id}", nextId), guest, null).body();
+            assertThat(next.path("status").asString()).isEqualTo("ACTIVE");
+            assertThat(next.path("white").path("name").asString()).isEqualTo("Guest");
+            assertThat(next.path("black").path("name").asString()).isEqualTo("Host");
+            assertThat(next.path("yourColors").get(0).asString()).isEqualTo("WHITE");
+            assertThat(next.path("clock").path("initialMs").asLong()).isEqualTo(180_000);
+            assertThat(move(nextId, guest, "e2e4", 0).status()).isEqualTo(200);
+        }
+
+        @Test
+        void aDeclinedRematchCannotBeForced() throws Exception {
+            String host = newToken();
+            String guest = newToken();
+            String id = finishedOnlineGame(host, guest)[0];
+            call(post("/api/games/{id}/rematch", id), host, null);
+            JsonNode declined = call(post("/api/games/{id}/rematch/decline", id), guest, null).body();
+            assertThat(declined.path("rematchDeclined").asBoolean()).isTrue();
+            assertThat(call(post("/api/games/{id}/rematch", id), host, null).code()).isEqualTo("REMATCH_DECLINED");
+        }
+
+        @Test
+        void onlyFinishedOnlineGamesCanBeRematched() throws Exception {
+            String token = newToken();
+            String id = createLocal(token).path("id").asString();
+            assertThat(call(post("/api/games/{id}/rematch", id), token, null).code()).isEqualTo("REMATCH_NOT_AVAILABLE");
+        }
+    }
+
+    @Nested
     class ExportAndStats {
 
         @Test
@@ -504,7 +610,7 @@ class GameApiIntegrationTest {
             String id = createLocal(token).path("id").asString();
             playAll(id, token, "f2f3", "e7e5", "g2g4", "d8h4");
 
-            MvcResult result = mvc.perform(get("/api/games/{id}/pgn", id)).andReturn();
+            MvcResult result = mvc.perform(get("/api/games/{id}/pgn", id).header("X-Player-Token", token)).andReturn();
             String pgn = result.getResponse().getContentAsString();
             assertThat(result.getResponse().getHeader("Content-Disposition")).contains("attachment");
             assertThat(pgn).contains("[White \"Alice\"]", "[Result \"0-1\"]", "[Termination \"Checkmate\"]");

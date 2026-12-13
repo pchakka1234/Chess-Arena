@@ -10,7 +10,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Full game state as seen by one viewer. {@code yourColors} lists the seats the caller's token controls. */
+/**
+ * Full game state as seen by one viewer. {@code yourColors} lists the seats the caller's token controls.
+ * {@code version} increases with every change and is what clients echo back to detect a stale view.
+ */
 public record GameView(
         UUID id,
         GameMode mode,
@@ -35,7 +38,11 @@ public record GameView(
         boolean canUndo,
         Instant createdAt,
         Instant updatedAt,
-        Instant finishedAt) {
+        Instant finishedAt,
+        long version,
+        PieceColor rematchOfferedBy,
+        boolean rematchDeclined,
+        UUID rematchGameId) {
 
     public record PlayerView(String name, boolean computer, boolean joined) {
     }

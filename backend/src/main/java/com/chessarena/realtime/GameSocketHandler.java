@@ -72,7 +72,7 @@ public class GameSocketHandler extends TextWebSocketHandler {
         rawSession.getAttributes().put(GAME_ID, gameId);
         rawSession.getAttributes().put(SEATS, EnumSet.noneOf(PieceColor.class));
         sessionsByGame.computeIfAbsent(gameId, id -> ConcurrentHashMap.newKeySet()).add(session);
-        send(session, Map.of("type", "game", "game", views.view(game, null)));
+        // Nothing is sent until the client proves with "hello" that it holds a seat in this game.
     }
 
     @Override
@@ -102,11 +102,18 @@ public class GameSocketHandler extends TextWebSocketHandler {
                 send(session, Map.of("type", "error", "code", "INVALID_PLAYER_TOKEN"));
                 return;
             }
-            Set<PieceColor> seats = service.seatsOf(service.get(gameId), hash);
+            Game game = service.get(gameId);
+            Set<PieceColor> seats = service.seatsOf(game, hash);
+            if (seats.isEmpty()) {
+                send(session, Map.of("type", "error", "code", "NOT_YOUR_GAME"));
+                rawSession.close(CloseStatus.POLICY_VIOLATION.withReason("Not a player in this game"));
+                return;
+            }
             @SuppressWarnings("unchecked")
             Set<PieceColor> stored = (Set<PieceColor>) rawSession.getAttributes().get(SEATS);
             stored.clear();
             stored.addAll(seats);
+            send(session, Map.of("type", "game", "game", views.view(game, null)));
             broadcastPresence(gameId);
         } else if ("ping".equals(type)) {
             send(session, Map.of("type", "pong"));
@@ -139,7 +146,7 @@ public class GameSocketHandler extends TextWebSocketHandler {
             return;
         }
         Map<String, Object> message = Map.of("type", "game", "game", views.view(service.get(event.gameId()), null));
-        sessions.forEach(s -> send(s, message));
+        sessions.stream().filter(GameSocketHandler::authenticated).forEach(s -> send(s, message));
     }
 
     private void broadcastPresence(UUID gameId) {
@@ -153,7 +160,13 @@ public class GameSocketHandler extends TextWebSocketHandler {
             black |= seats != null && seats.contains(PieceColor.BLACK);
         }
         Map<String, Object> message = Map.of("type", "presence", "white", white, "black", black);
-        sessions.forEach(s -> send(s, message));
+        sessions.stream().filter(GameSocketHandler::authenticated).forEach(s -> send(s, message));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean authenticated(WebSocketSession session) {
+        Set<PieceColor> seats = (Set<PieceColor>) session.getAttributes().get(SEATS);
+        return seats != null && !seats.isEmpty();
     }
 
     private WebSocketSession find(UUID gameId, WebSocketSession raw) {

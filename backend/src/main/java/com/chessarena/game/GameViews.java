@@ -60,7 +60,11 @@ public class GameViews {
                 !seats.isEmpty() && service.canUndo(game),
                 game.getCreatedAt(),
                 game.getUpdatedAt(),
-                game.getFinishedAt());
+                game.getFinishedAt(),
+                game.getVersion(),
+                game.getRematchOfferedBy(),
+                game.isRematchDeclined(),
+                game.getRematchGameId());
     }
 
     public GameSummary summary(Game game, String viewerHash) {

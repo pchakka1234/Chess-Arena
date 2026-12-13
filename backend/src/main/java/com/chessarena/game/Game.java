@@ -76,6 +76,14 @@ public class Game {
     @Enumerated(EnumType.STRING)
     private PieceColor drawOfferedBy;
 
+    @Enumerated(EnumType.STRING)
+    private PieceColor rematchOfferedBy;
+
+    @Column(nullable = false)
+    private boolean rematchDeclined;
+
+    private UUID rematchGameId;
+
     @Version
     private long version;
 
@@ -169,6 +177,12 @@ public class Game {
     public PieceColor getDrawOfferedBy() { return drawOfferedBy; }
     public void setDrawOfferedBy(PieceColor drawOfferedBy) { this.drawOfferedBy = drawOfferedBy; }
     public long getVersion() { return version; }
+    public PieceColor getRematchOfferedBy() { return rematchOfferedBy; }
+    public void setRematchOfferedBy(PieceColor rematchOfferedBy) { this.rematchOfferedBy = rematchOfferedBy; }
+    public boolean isRematchDeclined() { return rematchDeclined; }
+    public void setRematchDeclined(boolean rematchDeclined) { this.rematchDeclined = rematchDeclined; }
+    public UUID getRematchGameId() { return rematchGameId; }
+    public void setRematchGameId(UUID rematchGameId) { this.rematchGameId = rematchGameId; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }

@@ -64,14 +64,14 @@ public class GameController {
     }
 
     @GetMapping("/games/{id}")
-    public GameView get(@PathVariable UUID id,
-                        @RequestHeader(value = PlayerTokens.HEADER, required = false) String token) {
-        return views.view(service.get(id), PlayerTokens.hashOrNull(token));
+    public GameView get(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        String hash = PlayerTokens.hash(token);
+        return views.view(service.getForPlayer(id, hash), hash);
     }
 
     @GetMapping("/games/{id}/legal-moves")
-    public List<String> legalMoves(@PathVariable UUID id) {
-        Game game = service.get(id);
+    public List<String> legalMoves(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        Game game = service.getForPlayer(id, PlayerTokens.hash(token));
         return game.isActive() ? rules.legalMovesUci(game.getCurrentFen()) : List.of();
     }
 
@@ -79,14 +79,14 @@ public class GameController {
     public GameView move(@PathVariable UUID id, @Valid @RequestBody MoveRequest request,
                          @RequestHeader(PlayerTokens.HEADER) String token) {
         String hash = PlayerTokens.hash(token);
-        return views.view(service.move(id, request.uci(), request.expectedPly(), hash), hash);
+        return views.view(service.move(id, request.uci(), request.expectedPly(), request.expectedVersion(), hash), hash);
     }
 
     @PostMapping("/games/{id}/undo")
     public GameView undo(@PathVariable UUID id, @Valid @RequestBody ExpectedPlyRequest request,
                          @RequestHeader(PlayerTokens.HEADER) String token) {
         String hash = PlayerTokens.hash(token);
-        return views.view(service.undo(id, request.expectedPly(), hash), hash);
+        return views.view(service.undo(id, request.expectedPly(), request.expectedVersion(), hash), hash);
     }
 
     @PostMapping("/games/{id}/resign")
@@ -124,14 +124,27 @@ public class GameController {
     }
 
     @PostMapping("/games/{id}/flag")
-    public GameView flag(@PathVariable UUID id,
-                         @RequestHeader(value = PlayerTokens.HEADER, required = false) String token) {
-        return views.view(service.checkFlag(id), PlayerTokens.hashOrNull(token));
+    public GameView flag(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        String hash = PlayerTokens.hash(token);
+        service.getForPlayer(id, hash);
+        return views.view(service.checkFlag(id), hash);
+    }
+
+    @PostMapping("/games/{id}/rematch")
+    public GameView requestRematch(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        String hash = PlayerTokens.hash(token);
+        return views.view(service.requestRematch(id, hash), hash);
+    }
+
+    @PostMapping("/games/{id}/rematch/decline")
+    public GameView declineRematch(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        String hash = PlayerTokens.hash(token);
+        return views.view(service.declineRematch(id, hash), hash);
     }
 
     @GetMapping(value = "/games/{id}/pgn", produces = "application/x-chess-pgn")
-    public ResponseEntity<String> pgn(@PathVariable UUID id) {
-        Game game = service.get(id);
+    public ResponseEntity<String> pgn(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
+        Game game = service.getForPlayer(id, PlayerTokens.hash(token));
         String pgn = PgnWriter.write(game, service.history(id));
         String filename = "chess-arena-" + id.toString().substring(0, 8) + ".pgn";
         return ResponseEntity.ok()
