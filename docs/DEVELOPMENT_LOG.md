@@ -17,6 +17,9 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 16:34:41 | Kubernetes deploy started | `date` |
 | 16:37:34 | Commit `bca7d61`: Kubernetes manifests. Deployed and 8/8 e2e passing against Kubernetes. | git |
 | 16:39:40 | Commit `661193a`: layout fix and screenshots | git |
+| 16:41:33 | Commit `3cc8038`: README, decisions, dev log, transcript guide, CI workflow | git |
+| 16:43:20 | Commit `4e0daf4`: health-check fix. Compose rebuilt and all three containers healthy, 8/8 e2e passing; clean-clone image build checked | git + command output |
+| 16:43:33 | Final full backend suite: 85 tests, 0 failures | `date` + Maven output |
 
 Later milestones are listed in git history (`git log --date=iso`). Pardhav will check the final time breakdown
 against these records and their own.
