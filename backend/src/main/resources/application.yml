@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: chess-arena-backend
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/chess_arena}
+    username: ${DATABASE_USERNAME:chess_arena}
+    password: ${DATABASE_PASSWORD:chess_arena}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+chess-arena:
+  # Comma-separated origins allowed to call the API directly (the bundled frontend uses a same-origin proxy).
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:5173}

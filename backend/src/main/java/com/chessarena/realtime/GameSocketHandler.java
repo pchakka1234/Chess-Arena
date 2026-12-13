@@ -1,0 +1,189 @@
+package com.chessarena.realtime;
+
+import com.chessarena.chess.PieceColor;
+import com.chessarena.common.ApiException;
+import com.chessarena.game.Game;
+import com.chessarena.game.GameChangedEvent;
+import com.chessarena.game.GameService;
+import com.chessarena.game.GameViews;
+import com.chessarena.player.PlayerTokens;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
+import org.springframework.web.socket.handler.TextWebSocketHandler;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.io.IOException;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Pushes game state to everyone watching a game. Commands (moves, resignations...) still go through the REST API so
+ * that they share one validated, transactional code path; this socket only broadcasts the committed result and tracks
+ * which players are connected.
+ *
+ * <p>Protocol: the client connects to {@code /ws/games/{id}} and sends {@code {"type":"hello","token":"..."}}. The
+ * server replies with {@code game} messages after every committed change and {@code presence} messages when a player
+ * connects or disconnects.
+ */
+@Component
+public class GameSocketHandler extends TextWebSocketHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GameSocketHandler.class);
+    private static final int MAX_MESSAGE_LENGTH = 1024;
+    private static final String GAME_ID = "gameId";
+    private static final String SEATS = "seats";
+
+    private final GameService service;
+    private final GameViews views;
+    private final ObjectMapper json;
+    private final Map<UUID, Set<WebSocketSession>> sessionsByGame = new ConcurrentHashMap<>();
+
+    public GameSocketHandler(GameService service, GameViews views, ObjectMapper json) {
+        this.service = service;
+        this.views = views;
+        this.json = json;
+    }
+
+    @Override
+    public void afterConnectionEstablished(WebSocketSession rawSession) throws IOException {
+        WebSocketSession session = new ConcurrentWebSocketSessionDecorator(rawSession, 5000, 256 * 1024);
+        UUID gameId = parseGameId(rawSession);
+        if (gameId == null) {
+            rawSession.close(CloseStatus.BAD_DATA.withReason("Unknown game"));
+            return;
+        }
+        Game game;
+        try {
+            game = service.get(gameId);
+        } catch (ApiException e) {
+            rawSession.close(CloseStatus.BAD_DATA.withReason("Unknown game"));
+            return;
+        }
+        rawSession.getAttributes().put(GAME_ID, gameId);
+        rawSession.getAttributes().put(SEATS, EnumSet.noneOf(PieceColor.class));
+        sessionsByGame.computeIfAbsent(gameId, id -> ConcurrentHashMap.newKeySet()).add(session);
+        send(session, Map.of("type", "game", "game", views.view(game, null)));
+    }
+
+    @Override
+    protected void handleTextMessage(WebSocketSession rawSession, TextMessage message) throws IOException {
+        if (message.getPayloadLength() > MAX_MESSAGE_LENGTH) {
+            rawSession.close(CloseStatus.TOO_BIG_TO_PROCESS);
+            return;
+        }
+        UUID gameId = (UUID) rawSession.getAttributes().get(GAME_ID);
+        WebSocketSession session = find(gameId, rawSession);
+        if (gameId == null || session == null) {
+            return;
+        }
+        JsonNode node;
+        try {
+            node = json.readTree(message.getPayload());
+        } catch (RuntimeException e) {
+            send(session, Map.of("type", "error", "code", "MALFORMED_MESSAGE"));
+            return;
+        }
+        String type = node.path("type").asString("");
+        if ("hello".equals(type)) {
+            String hash;
+            try {
+                hash = PlayerTokens.hash(node.path("token").asString(null));
+            } catch (ApiException e) {
+                send(session, Map.of("type", "error", "code", "INVALID_PLAYER_TOKEN"));
+                return;
+            }
+            Set<PieceColor> seats = service.seatsOf(service.get(gameId), hash);
+            @SuppressWarnings("unchecked")
+            Set<PieceColor> stored = (Set<PieceColor>) rawSession.getAttributes().get(SEATS);
+            stored.clear();
+            stored.addAll(seats);
+            broadcastPresence(gameId);
+        } else if ("ping".equals(type)) {
+            send(session, Map.of("type", "pong"));
+        } else {
+            send(session, Map.of("type", "error", "code", "UNKNOWN_MESSAGE_TYPE"));
+        }
+    }
+
+    @Override
+    public void afterConnectionClosed(WebSocketSession rawSession, CloseStatus status) {
+        UUID gameId = (UUID) rawSession.getAttributes().get(GAME_ID);
+        if (gameId == null) {
+            return;
+        }
+        Set<WebSocketSession> sessions = sessionsByGame.get(gameId);
+        if (sessions != null) {
+            sessions.removeIf(s -> s.getId().equals(rawSession.getId()));
+            if (sessions.isEmpty()) {
+                sessionsByGame.remove(gameId, sessions);
+            }
+        }
+        broadcastPresence(gameId);
+    }
+
+    /** Runs only after the transaction that changed the game has committed, so clients never see rolled-back state. */
+    @TransactionalEventListener
+    public void onGameChanged(GameChangedEvent event) {
+        Set<WebSocketSession> sessions = sessionsByGame.get(event.gameId());
+        if (sessions == null || sessions.isEmpty()) {
+            return;
+        }
+        Map<String, Object> message = Map.of("type", "game", "game", views.view(service.get(event.gameId()), null));
+        sessions.forEach(s -> send(s, message));
+    }
+
+    private void broadcastPresence(UUID gameId) {
+        Set<WebSocketSession> sessions = sessionsByGame.getOrDefault(gameId, Set.of());
+        boolean white = false;
+        boolean black = false;
+        for (WebSocketSession s : sessions) {
+            @SuppressWarnings("unchecked")
+            Set<PieceColor> seats = (Set<PieceColor>) s.getAttributes().get(SEATS);
+            white |= seats != null && seats.contains(PieceColor.WHITE);
+            black |= seats != null && seats.contains(PieceColor.BLACK);
+        }
+        Map<String, Object> message = Map.of("type", "presence", "white", white, "black", black);
+        sessions.forEach(s -> send(s, message));
+    }
+
+    private WebSocketSession find(UUID gameId, WebSocketSession raw) {
+        if (gameId == null) {
+            return null;
+        }
+        return sessionsByGame.getOrDefault(gameId, Set.of()).stream()
+                .filter(s -> s.getId().equals(raw.getId())).findFirst().orElse(null);
+    }
+
+    private void send(WebSocketSession session, Object payload) {
+        if (!session.isOpen()) {
+            return;
+        }
+        try {
+            session.sendMessage(new TextMessage(json.writeValueAsString(payload)));
+        } catch (IOException | RuntimeException e) {
+            log.debug("Dropping message to closed socket {}", session.getId());
+        }
+    }
+
+    private static UUID parseGameId(WebSocketSession session) {
+        if (session.getUri() == null) {
+            return null;
+        }
+        String path = session.getUri().getPath();
+        try {
+            return UUID.fromString(path.substring(path.lastIndexOf('/') + 1));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+}
