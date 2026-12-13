@@ -15,4 +15,4 @@ COPY --from=build /app/dist /usr/share/nginx/html
 # Address of the Spring Boot service; the same name resolves in Docker Compose and in Kubernetes.
 ENV BACKEND_URL=http://backend:8080
 EXPOSE 80
-HEALTHCHECK --interval=10s --timeout=3s --retries=3 CMD wget -qO- http://localhost/healthz || exit 1
+HEALTHCHECK --interval=10s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1/healthz || exit 1
