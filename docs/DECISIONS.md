@@ -62,8 +62,8 @@ The server keeps time; the client only displays it.
 - A flag fall is decided lazily on any request for that game, and by `POST /flag`, which the client calls when its
   display reaches zero. A move that arrives after the flag fell gets back the finished game (lost on time). It is not
   rejected with an error, so the timeout is committed instead of being rolled back with the failed move.
-- If the side that ran out of time faces a lone king, or an opponent who can't mate in any way, the game is a draw
-  and not a loss.
+- If the opponent of the player who ran out of time has no way to mate (for example, a lone king), the game is a
+  draw and not a loss.
 - `java.time.Clock` is injected, so the tests move time forward exactly instead of sleeping.
 
 ## Stockfish in the browser
