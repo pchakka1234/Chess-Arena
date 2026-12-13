@@ -1,0 +1,46 @@
+# Chess Arena: one command starts PostgreSQL, the Spring Boot backend and the React frontend.
+#   docker compose up --build
+# Then open http://localhost:3300 (override with CHESS_ARENA_PORT in a .env file).
+name: chess-arena
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: chess_arena
+      POSTGRES_USER: ${POSTGRES_USER:-chess_arena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chess_arena_local}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d chess_arena"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/chess_arena
+      DATABASE_USERNAME: ${POSTGRES_USER:-chess_arena}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-chess_arena_local}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8080
+    ports:
+      - "${CHESS_ARENA_PORT:-3300}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
