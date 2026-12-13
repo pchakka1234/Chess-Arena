@@ -45,7 +45,8 @@ export function useGame(gameId: string) {
     setState((s) => {
       const prev = s.game;
       if (prev && prev.id === next.id) {
-        if (new Date(next.updatedAt).getTime() < new Date(prev.updatedAt).getTime()) return s;
+        // The version increases with every change, so it orders updates exactly (timestamps can tie).
+        if (next.version < prev.version) return s;
         if (fromSocket) next = { ...next, yourColors: prev.yourColors, canUndo: prev.canUndo };
       }
       const pending = s.pending && next.ply > s.pending.basePly ? null : s.pending;
@@ -86,7 +87,7 @@ export function useGame(gameId: string) {
       if (!local) return false;
       setState((s) => ({ ...s, pending: { uci: local.uci, fen: local.fen, san: local.san, basePly: game.ply }, notice: null }));
       try {
-        accept(await api.move(game.id, local.uci, game.ply));
+        accept(await api.move(game.id, local.uci, game.ply, game.version));
         return true;
       } catch (e) {
         handleError(e);

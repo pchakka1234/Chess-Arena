@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { Chessboard, type PieceDropHandlerArgs, type SquareHandlerArgs, type PieceHandlerArgs } from 'react-chessboard';
 import type { Color } from '../api/types';
 import { kingSquare, legalTargets, needsPromotion, pieceColorAt, type PromotionPiece } from '../lib/chess';
+import { piecesFor } from '../lib/pieces';
 import { BOARD_THEMES, useSettings } from '../lib/settings';
 import { PromotionDialog } from './PromotionDialog';
 
@@ -13,14 +14,23 @@ interface BoardProps {
   lastMove: { from: string; to: string } | null;
   checkColor: Color | null;
   onMove: (uci: string) => void;
-  arrows?: { from: string; to: string }[];
+  arrows?: BoardArrow[];
+  /** Position-editor mode: clicks go here and pieces cannot be moved. */
+  onEditSquare?: (square: string) => void;
+}
+
+export interface BoardArrow {
+  from: string;
+  to: string;
+  /** Defaults to the theme's arrow colour. */
+  color?: string;
 }
 
 /**
  * The interactive board. Supports drag-and-drop and click-to-move, highlights the selected piece, its legal moves,
  * the previous move and a king in check, and asks which piece to promote to.
  */
-export function Board({ fen, orientation, movableColors, lastMove, checkColor, onMove, arrows = [] }: BoardProps) {
+export function Board({ fen, orientation, movableColors, lastMove, checkColor, onMove, arrows = [], onEditSquare }: BoardProps) {
   const { settings } = useSettings();
   const palette = BOARD_THEMES[settings.boardTheme];
   // Selection and pending promotion belong to the position they were made in: a new position (our move confirmed,
@@ -51,6 +61,10 @@ export function Board({ fen, orientation, movableColors, lastMove, checkColor, o
   };
 
   const handleSquareClick = ({ square }: SquareHandlerArgs) => {
+    if (onEditSquare) {
+      onEditSquare(square);
+      return;
+    }
     if (!canMove) return;
     if (selected && selected !== square && attempt(selected, square)) return;
     setSelected(ownsPiece(square) && selected !== square ? square : null);
@@ -91,7 +105,7 @@ export function Board({ fen, orientation, movableColors, lastMove, checkColor, o
           id: 'arena-board',
           position: fen,
           boardOrientation: orientation === 'WHITE' ? 'white' : 'black',
-          allowDragging: canMove && !promotion,
+          allowDragging: canMove && !promotion && !onEditSquare,
           canDragPiece: ({ square }: PieceHandlerArgs) => (square ? ownsPiece(square) : false),
           onPieceDrag: ({ square }: PieceHandlerArgs) => setSelected(square),
           onPieceDrop: handleDrop,
@@ -99,13 +113,15 @@ export function Board({ fen, orientation, movableColors, lastMove, checkColor, o
           squareStyles,
           lightSquareStyle: { backgroundColor: palette.light },
           darkSquareStyle: { backgroundColor: palette.dark },
-          lightSquareNotationStyle: { color: palette.dark, fontWeight: 600 },
-          darkSquareNotationStyle: { color: palette.light, fontWeight: 600 },
+          pieces: piecesFor(settings.pieceStyle),
+          showNotation: settings.showCoordinates,
+          lightSquareNotationStyle: { color: palette.dark, fontWeight: 700, fontFamily: 'var(--font-body)' },
+          darkSquareNotationStyle: { color: palette.light, fontWeight: 700, fontFamily: 'var(--font-body)' },
           dropSquareStyle: { boxShadow: 'inset 0 0 0 4px var(--select)' },
           animationDurationInMs: 160,
-          arrows: arrows.map((a) => ({ startSquare: a.from, endSquare: a.to, color: 'rgba(56, 132, 255, 0.75)' })),
+          arrows: arrows.map((a) => ({ startSquare: a.from, endSquare: a.to, color: a.color ?? 'rgba(52, 181, 133, 0.85)' })),
           allowDrawingArrows: true,
-          boardStyle: { borderRadius: '6px', overflow: 'hidden' },
+          boardStyle: { borderRadius: '10px', overflow: 'hidden' },
         }}
       />
       {promotion && (

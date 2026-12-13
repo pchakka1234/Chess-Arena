@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { PIECE_STYLES, PieceIcon, type PieceStyle } from '../lib/pieces';
 import { BOARD_THEMES, useSettings, type BoardTheme } from '../lib/settings';
+import { Icon } from './icons/Icon';
 
+/** Preferences popover. Everything is stored in localStorage and applies immediately. */
 export function SettingsMenu() {
   const { settings, update } = useSettings();
   const [open, setOpen] = useState(false);
@@ -22,13 +25,11 @@ export function SettingsMenu() {
   return (
     <div className="settings" ref={ref}>
       <button className="icon-btn" aria-haspopup="true" aria-expanded={open} aria-label="Settings" onClick={() => setOpen((o) => !o)}>
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-        </svg>
+        <Icon name="settings" size={20} />
       </button>
       {open && (
         <div className="settings-popover" role="dialog" aria-label="Settings">
+          <h2>Settings</h2>
           <fieldset className="field">
             <legend>Appearance</legend>
             <div className="segmented">
@@ -44,25 +45,52 @@ export function SettingsMenu() {
             <legend>Board</legend>
             <div className="swatches">
               {(Object.keys(BOARD_THEMES) as BoardTheme[]).map((key) => (
-                <label key={key} className={`swatch${settings.boardTheme === key ? ' selected' : ''}`} title={BOARD_THEMES[key].label}>
+                <label key={key} className={`swatch${settings.boardTheme === key ? ' selected' : ''}`}>
                   <input type="radio" name="board" checked={settings.boardTheme === key} onChange={() => update({ boardTheme: key })} />
                   <span className="swatch-squares" aria-hidden="true">
                     <i style={{ background: BOARD_THEMES[key].light }} />
                     <i style={{ background: BOARD_THEMES[key].dark }} />
+                    <i style={{ background: BOARD_THEMES[key].dark }} />
+                    <i style={{ background: BOARD_THEMES[key].light }} />
                   </span>
-                  <span className="sr-only">{BOARD_THEMES[key].label}</span>
+                  {BOARD_THEMES[key].label}
                 </label>
               ))}
             </div>
           </fieldset>
-          <label className="toggle">
-            <input type="checkbox" checked={settings.sound} onChange={(e) => update({ sound: e.target.checked })} />
-            Sound effects
-          </label>
-          <label className="toggle">
-            <input type="checkbox" checked={settings.showLegalMoves} onChange={(e) => update({ showLegalMoves: e.target.checked })} />
-            Show legal moves
-          </label>
+          <fieldset className="field">
+            <legend>Pieces</legend>
+            <div className="piece-options">
+              {(Object.keys(PIECE_STYLES) as PieceStyle[]).map((key) => (
+                <label key={key} className={`piece-option${settings.pieceStyle === key ? ' selected' : ''}`}>
+                  <input type="radio" name="pieces" checked={settings.pieceStyle === key} onChange={() => update({ pieceStyle: key })} />
+                  <span className="pair" aria-hidden="true">
+                    <PieceIcon piece="N" style={key} size={26} />
+                    <PieceIcon piece="n" style={key} size={26} />
+                  </span>
+                  {PIECE_STYLES[key].label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="field">
+            <legend>Gameplay</legend>
+            <label className="toggle switch">
+              <span>Sound effects</span>
+              <input type="checkbox" checked={settings.sound} onChange={(e) => update({ sound: e.target.checked })} />
+            </label>
+            <label className="toggle switch">
+              <span>Show legal moves</span>
+              <input type="checkbox" checked={settings.showLegalMoves} onChange={(e) => update({ showLegalMoves: e.target.checked })} />
+            </label>
+            <label className="toggle switch">
+              <span>Board coordinates</span>
+              <input type="checkbox" checked={settings.showCoordinates} onChange={(e) => update({ showCoordinates: e.target.checked })} />
+            </label>
+          </fieldset>
+          <p className="faint small" style={{ margin: 0 }}>
+            Animations follow your system&apos;s reduced-motion setting.
+          </p>
         </div>
       )}
     </div>

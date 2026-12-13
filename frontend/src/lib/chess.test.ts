@@ -1,4 +1,4 @@
-import { legalTargets, material, needsPromotion, tryMove, uciLineToSan } from './chess';
+import { legalTargets, materialFromHistory, needsPromotion, tryMove, uciLineToSan } from './chess';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -25,21 +25,30 @@ describe('client-side move preview', () => {
   });
 });
 
-describe('material', () => {
+describe('materialFromHistory', () => {
   it('is level at the start', () => {
-    expect(material(START)).toEqual({ capturedByWhite: [], capturedByBlack: [], advantage: 0 });
+    expect(materialFromHistory(START, [])).toEqual({ capturedByWhite: [], capturedByBlack: [], advantage: 0 });
   });
 
-  it('lists captured pieces and the advantage', () => {
-    // White has captured a black knight and pawn; Black has captured a white pawn.
-    const m = material('r1bqkbnr/ppp1pppp/8/8/8/8/PPP1PPPP/RNBQKBNR w KQkq - 0 4');
-    expect(m.capturedByWhite).toEqual(['n', 'p']);
-    expect(m.capturedByBlack).toEqual(['P']);
+  it('lists captures from the moves, most valuable first', () => {
+    // 1. e4 d5 2. exd5 Qxd5 3. Nc3 Qxa2? 4. Rxa2
+    const m = materialFromHistory(START, ['e2e4', 'd7d5', 'e4d5', 'd8d5', 'b1c3', 'd5a2', 'a1a2']);
+    expect(m.capturedByWhite).toEqual(['q', 'p']);
+    expect(m.capturedByBlack).toEqual(['P', 'P']);
+    expect(m.advantage).toBe(8);
+  });
+
+  it('counts a capture by a promoting pawn and the promoted piece', () => {
+    // White pawn on b7 takes the rook on a8 and promotes to a knight.
+    const fen = 'r3k3/1P6/8/8/8/8/8/4K3 w - - 0 1';
+    const m = materialFromHistory(fen, ['b7a8n']);
+    expect(m.capturedByWhite).toEqual(['r']);
+    expect(m.capturedByBlack).toEqual([]);
     expect(m.advantage).toBe(3);
   });
 
-  it('does not count a promoted pawn as a captured one', () => {
-    const m = material('Q3k3/8/8/8/8/8/1PPPPPPP/RNBQKBNR w KQ - 0 1');
-    expect(m.capturedByBlack).toEqual([]);
+  it('records en passant as a pawn capture', () => {
+    const m = materialFromHistory(START, ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6']);
+    expect(m.capturedByWhite).toEqual(['p']);
   });
 });

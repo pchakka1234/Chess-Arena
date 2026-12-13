@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { defaultPieces } from 'react-chessboard';
 import type { Color } from '../api/types';
 import type { PromotionPiece } from '../lib/chess';
+import { piecesFor } from '../lib/pieces';
+import { useSettings } from '../lib/settings';
 
 const CHOICES: { piece: PromotionPiece; name: string }[] = [
   { piece: 'q', name: 'Queen' },
@@ -19,6 +20,8 @@ export function PromotionDialog({
   onChoose: (piece: PromotionPiece) => void;
   onCancel: () => void;
 }) {
+  const { settings } = useSettings();
+  const pieces = piecesFor(settings.pieceStyle);
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     first.current?.focus();
@@ -34,7 +37,7 @@ export function PromotionDialog({
         <p className="promotion-title">Promote to</p>
         <div className="promotion-choices">
           {CHOICES.map(({ piece, name }, i) => {
-            const render = defaultPieces[prefix + piece.toUpperCase()];
+            const render = pieces[prefix + piece.toUpperCase()];
             return (
               <button
                 key={piece}

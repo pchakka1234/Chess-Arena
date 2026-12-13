@@ -10,30 +10,82 @@ export interface EngineLine {
   pv: string[];
 }
 
+export type EngineStatus = 'loading' | 'ready' | 'error';
+
+/** Minimal worker surface, so tests can substitute a fake engine. */
+export interface WorkerLike {
+  postMessage(message: string): void;
+  terminate(): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+  onerror: ((event: ErrorEvent | Event) => void) | null;
+}
+
 type Listener = (line: string) => void;
+
+interface Job {
+  /** Commands that configure and start the search; the last one is a `go`. */
+  commands: string[];
+  onInfo?: (line: string) => void;
+  resolve: (bestmove: string | null) => void;
+  cancelled: boolean;
+}
+
+export interface SearchHandle<T> {
+  result: Promise<T | null>;
+  /** Stops the search if it is running and drops it if it is still waiting. Its callbacks never fire again. */
+  cancel(): void;
+}
 
 const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
 
 /**
- * Thin UCI wrapper around Stockfish running in a Web Worker, so searches never block the UI thread.
- * Only one search runs at a time: starting a new one stops the previous search and waits for it to finish,
- * which guarantees a late "bestmove" from an old position can never be mistaken for the current one.
+ * UCI wrapper around Stockfish running in a Web Worker, so searches never block the UI thread.
+ *
+ * Scheduling is "latest wins": at most one search runs and at most one waits. A new request replaces the waiting one
+ * (which resolves to null without ever being sent to the engine) and stops the running one. Stopped and replaced
+ * searches are marked cancelled, so a late `info` or `bestmove` from an old position can never reach the UI.
  */
 export class StockfishEngine {
-  private worker: Worker;
+  private worker: WorkerLike;
   private listeners = new Set<Listener>();
   private ready: Promise<void>;
-  private current: Promise<unknown> = Promise.resolve();
-  private searching = false;
+  private running: Job | null = null;
+  private waiting: Job | null = null;
+  private pumping = false;
   private disposed = false;
+  status: EngineStatus = 'loading';
+  onStatus?: (status: EngineStatus) => void;
+  /** Number of `go` commands sent; used by tests and handy when debugging. */
+  searchesStarted = 0;
 
-  constructor() {
-    this.worker = new Worker(ENGINE_URL);
+  constructor(createWorker: () => WorkerLike = () => new Worker(ENGINE_URL) as unknown as WorkerLike) {
+    this.worker = createWorker();
     this.worker.onmessage = (event: MessageEvent) => {
       const line = typeof event.data === 'string' ? event.data : String(event.data);
       this.listeners.forEach((l) => l(line));
     };
-    this.ready = this.handshake();
+    this.worker.onerror = () => this.fail();
+    this.ready = this.handshake().then(() => this.setStatus('ready'));
+    this.ready.catch(() => undefined);
+  }
+
+  private setStatus(status: EngineStatus) {
+    if (this.status === status) return;
+    this.status = status;
+    this.onStatus?.(status);
+  }
+
+  private fail() {
+    this.setStatus('error');
+    for (const job of [this.running, this.waiting]) {
+      if (job) {
+        job.cancelled = true;
+        job.resolve(null);
+      }
+    }
+    this.running = null;
+    this.waiting = null;
+    this.listeners.clear();
   }
 
   private send(command: string) {
@@ -56,79 +108,120 @@ export class StockfishEngine {
     const uciOk = this.waitFor((l) => l === 'uciok');
     this.send('uci');
     await uciOk;
-    await this.isReady();
-  }
-
-  private async isReady() {
     const ok = this.waitFor((l) => l === 'readyok');
     this.send('isready');
     await ok;
   }
 
-  /** Stops any running search and waits until the engine is idle. */
-  async stop(): Promise<void> {
-    if (this.searching) this.send('stop');
-    await this.current.catch(() => undefined);
+  private submit(commands: string[], onInfo?: (line: string) => void): { job: Job; promise: Promise<string | null> } {
+    let resolve!: (v: string | null) => void;
+    const promise = new Promise<string | null>((r) => (resolve = r));
+    const job: Job = { commands, onInfo, resolve, cancelled: false };
+    if (this.status === 'error' || this.disposed) {
+      resolve(null);
+      return { job, promise };
+    }
+    if (this.waiting) {
+      this.waiting.cancelled = true;
+      this.waiting.resolve(null);
+    }
+    this.waiting = job;
+    if (this.running) this.cancel(this.running);
+    void this.pump();
+    return { job, promise };
   }
 
-  /** Queues a search after stopping the current one; `current` is set synchronously so calls can never overlap. */
-  private schedule<T>(run: () => Promise<T>): Promise<T> {
-    if (this.searching) this.send('stop');
-    const previous = this.current.catch(() => undefined);
-    const next = previous.then(() => this.ready).then(run);
-    this.current = next;
-    return next;
+  private cancel(job: Job) {
+    if (job.cancelled) return;
+    job.cancelled = true;
+    if (job === this.running) this.send('stop');
+    if (job === this.waiting) {
+      this.waiting = null;
+      job.resolve(null);
+    }
   }
 
-  /** Chooses a move for the given position at a difficulty level. Resolves to a UCI move, or null if none. */
-  bestMove(fen: string, level: number): Promise<string | null> {
-    const settings = engineLevel(level);
-    return this.schedule(async () => {
-      this.send(`setoption name Skill Level value ${settings.skill}`);
-      this.send('setoption name MultiPV value 1');
-      await this.isReady();
-      const done = this.waitFor((l) => l.startsWith('bestmove'));
-      this.searching = true;
-      this.send(`position fen ${fen}`);
-      this.send(`go depth ${settings.depth} movetime ${settings.moveTimeMs}`);
-      const line = await done;
-      this.searching = false;
-      const move = line.split(' ')[1];
-      return move && move !== '(none)' ? move : null;
-    });
+  private async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      await this.ready;
+      while (this.waiting && !this.disposed) {
+        const job = this.waiting;
+        this.waiting = null;
+        this.running = job;
+        const done = this.waitFor((l) => l.startsWith('bestmove'));
+        const listener: Listener = (line) => {
+          if (!job.cancelled && line.startsWith('info')) job.onInfo?.(line);
+        };
+        this.listeners.add(listener);
+        for (const c of job.commands) {
+          if (c.startsWith('go')) this.searchesStarted++;
+          this.send(c);
+        }
+        const line = await done;
+        this.listeners.delete(listener);
+        this.running = null;
+        const move = line.split(' ')[1];
+        job.resolve(job.cancelled || !move || move === '(none)' ? null : move);
+      }
+    } catch {
+      this.fail();
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  /** Chooses a move for the given position at a difficulty level. Resolves to a UCI move, or null. */
+  bestMove(fen: string, level: number): SearchHandle<string> {
+    const s = engineLevel(level);
+    const { job, promise } = this.submit([
+      `setoption name Skill Level value ${s.skill}`,
+      'setoption name MultiPV value 1',
+      `position fen ${fen}`,
+      `go depth ${s.depth} movetime ${s.moveTimeMs}`,
+    ]);
+    return { result: promise, cancel: () => this.cancel(job) };
   }
 
   /**
    * Analyses a position at full strength, reporting the best lines as they deepen.
-   * Resolves when the search reaches the requested depth or is stopped.
+   * Resolves with the best move when the search reaches the depth, or null if it was cancelled or replaced.
    */
-  analyze(fen: string, depth: number, multiPv: number, onUpdate: (lines: EngineLine[]) => void): Promise<void> {
+  analyze(fen: string, depth: number, multiPv: number, onUpdate: (lines: EngineLine[]) => void): SearchHandle<string> {
     const whiteToMove = fen.split(' ')[1] === 'w';
     const lines = new Map<number, EngineLine>();
-    return this.schedule(async () => {
-      this.send('setoption name Skill Level value 20');
-      this.send(`setoption name MultiPV value ${multiPv}`);
-      await this.isReady();
-      const listener: Listener = (line) => {
+    let lastDepth = 0;
+    const { job, promise } = this.submit(
+      ['setoption name Skill Level value 20', `setoption name MultiPV value ${multiPv}`, `position fen ${fen}`, `go depth ${depth}`],
+      (line) => {
         const parsed = parseInfo(line, whiteToMove);
-        if (parsed) {
-          lines.set(parsed.multipv, parsed);
-          onUpdate([...lines.values()].sort((a, b) => a.multipv - b.multipv));
+        if (!parsed || parsed.multipv > multiPv) return;
+        // A new depth starts: drop lines from the shallower search that may no longer be in the top N.
+        if (parsed.multipv === 1 && parsed.depth > lastDepth) {
+          lastDepth = parsed.depth;
+          for (const k of [...lines.keys()]) if (k !== 1) lines.delete(k);
         }
-      };
-      this.listeners.add(listener);
-      const done = this.waitFor((l) => l.startsWith('bestmove'));
-      this.searching = true;
-      this.send(`position fen ${fen}`);
-      this.send(`go depth ${depth}`);
-      await done;
-      this.searching = false;
-      this.listeners.delete(listener);
-    });
+        lines.set(parsed.multipv, parsed);
+        onUpdate([...lines.values()].sort((a, b) => a.multipv - b.multipv));
+      },
+    );
+    return { result: promise, cancel: () => this.cancel(job) };
+  }
+
+  /** Evaluates a position to a fixed depth and returns the final principal line (for the evaluation graph). */
+  evaluate(fen: string, depth: number): SearchHandle<{ line: EngineLine; best: string | null }> {
+    let last: EngineLine | null = null;
+    const handle = this.analyze(fen, depth, 1, (lines) => (last = lines[0] ?? last));
+    return {
+      result: handle.result.then((best) => (last ? { line: last, best } : null)),
+      cancel: handle.cancel,
+    };
   }
 
   terminate() {
     this.disposed = true;
+    for (const job of [this.running, this.waiting]) job?.resolve(null);
     this.listeners.clear();
     this.worker.terminate();
   }
@@ -145,6 +238,8 @@ export function parseInfo(line: string, whiteToMove: boolean): EngineLine | null
   const multipv = Number(value('multipv') ?? 1);
   const scoreIndex = tokens.indexOf('score');
   if (scoreIndex < 0) return null;
+  // Bounds come from aspiration windows and are not final scores.
+  if (tokens[scoreIndex + 3] === 'lowerbound' || tokens[scoreIndex + 3] === 'upperbound') return null;
   const sign = whiteToMove ? 1 : -1;
   const kind = tokens[scoreIndex + 1];
   const raw = Number(tokens[scoreIndex + 2]);

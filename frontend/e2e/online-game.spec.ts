@@ -49,4 +49,19 @@ test('two browsers play in a private room with live sync and colour permissions'
   await guest.getByRole('dialog').getByRole('button', { name: 'Resign' }).click();
   await expect(host.getByRole('dialog').getByRole('heading', { name: 'Host wins' })).toBeVisible();
   await expect(square(host, 'e4')).toBeVisible();
+
+  // Rematch: the server records the request, the opponent accepts, and both move to a new game with colours swapped.
+  await host.getByRole('dialog').getByRole('button', { name: 'Review game' }).click();
+  await guest.getByRole('dialog').getByRole('button', { name: 'Review game' }).click();
+  await host.getByRole('button', { name: 'Request rematch' }).click();
+  await expect(host.getByRole('button', { name: 'Rematch requested…' })).toBeDisabled();
+  const original = guest.url();
+  await guest.getByRole('button', { name: 'Accept rematch' }).click();
+  await expect(guest).not.toHaveURL(original);
+  await expect(host).toHaveURL(guest.url());
+  await expect(guest.getByText('Your move')).toBeVisible(); // the guest now has White
+  await expect(host.getByText("Opponent's move")).toBeVisible();
+  // A stranger cannot open either game by its link.
+  await third.goto(original);
+  await expect(third.getByRole('heading', { name: 'Game not found' })).toBeVisible();
 });

@@ -2,23 +2,35 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api/client';
 import type { Color, GameView } from '../api/types';
-import { Board } from '../components/Board';
+import { reviewLine, type MoveReview } from '../analysis/review';
+import { createTree, hasVariations, mainline, toPgn } from '../analysis/tree';
+import { useTree, useTreeKeyboard, useTreeView } from '../analysis/useTree';
+import { Board, type BoardArrow } from '../components/Board';
+import { EnginePanel } from '../components/analysis/EnginePanel';
+import { EvalGraph } from '../components/analysis/EvalGraph';
+import { MoveTree } from '../components/analysis/MoveTree';
+import { ReviewSummary } from '../components/analysis/ReviewSummary';
 import { EvalBar } from '../components/EvalBar';
+import { Icon } from '../components/icons/Icon';
 import { ConfirmDialog, Modal } from '../components/Modal';
 import { MoveList } from '../components/MoveList';
 import { PlayerBar } from '../components/PlayerBar';
 import { ReviewControls } from '../components/ReviewControls';
+import { engineLevel } from '../engine/levels';
 import { useClock } from '../hooks/useClock';
 import { useAnalysis, useComputerOpponent, useEngineInstance } from '../hooks/useEngine';
 import { useGame } from '../hooks/useGame';
+import { useGameReview } from '../hooks/useGameReview';
 import { useGameSocket } from '../hooks/useGameSocket';
-import { material, uciLineToSan } from '../lib/chess';
-import { colorName, MODE_LABEL, resultHeadline, terminationText, timeControlLabel } from '../lib/format';
-import { useSettings } from '../lib/settings';
+import { materialFromHistory } from '../lib/chess';
+import { downloadText } from '../lib/download';
+import { colorName, MODE_LABEL, resultHeadline, resultScore, terminationText, timeControlLabel } from '../lib/format';
+import { ANALYSIS_DEPTHS, useSettings } from '../lib/settings';
 import { playSound } from '../lib/sounds';
-import { engineLevel } from '../engine/levels';
 
-type Confirm = 'resign' | 'draw' | 'claim' | null;
+type Confirm = 'resign' | 'draw' | 'claim' | 'clear' | null;
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export function GamePage() {
   const { gameId = '' } = useParams();
@@ -26,13 +38,14 @@ export function GamePage() {
   const { settings } = useSettings();
   const { game, receivedAt, loadError, pending, busy, notice, accept, submitMove, act, notify, gameRef } = useGame(gameId);
 
-  // The ply being reviewed, remembered together with the game length when it was chosen. During a live game a new
-  // move makes the review stale, so the board returns to the live position by itself.
+  // During a live game: the ply being reviewed, remembered with the game length when it was chosen. A new move makes
+  // the review stale, so the board returns to the live position by itself.
   const [review, setReview] = useState<{ ply: number; base: number } | null>(null);
   const [flipped, setFlipped] = useState(false);
+  const [focus, setFocus] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [showResult, setShowResult] = useState(false);
-  const [analysisOn, setAnalysisOn] = useState(false);
+  const [engineOn, setEngineOn] = useState(true);
   const [copied, setCopied] = useState(false);
 
   const isOnline = game?.mode === 'ONLINE';
@@ -41,19 +54,51 @@ export function GamePage() {
   const humanColor: Color | null = computerColor ? (computerColor === 'WHITE' ? 'BLACK' : 'WHITE') : null;
 
   const socket = useGameSocket(gameId, isOnline, useCallback((g: GameView) => accept(g, true), [accept]));
-  const engine = useEngineInstance(game?.mode === 'COMPUTER' || (analysisOn && !!finished));
+  const { engine, status: engineStatus } = useEngineInstance(game?.mode === 'COMPUTER' || (engineOn && !!finished));
   const totalPly = game?.ply ?? 0;
-  const viewPly = review && (finished || review.base === totalPly) ? review.ply : null;
+  const viewPly = review && review.base === totalPly ? review.ply : null;
   const live = viewPly === null;
-  const thinking = useComputerOpponent(
-    engine,
-    game,
-    computerColor,
-    game?.computerLevel ?? 1,
-    !!pending,
-    gameRef,
-    submitMove,
+  const thinking = useComputerOpponent(engine, finished ? null : game, computerColor, game?.computerLevel ?? 1, !!pending, gameRef, submitMove);
+
+  // ----- Post-game analysis: a tree of variations that lives only in this browser tab -----
+  const treeKey = finished && game ? `${game.id}:${game.ply}` : 'none';
+  const [tree, dispatch] = useTree(treeKey, () =>
+    createTree(
+      game?.initialFen ?? START_FEN,
+      game && finished ? game.moves.map((m) => ({ uci: m.uci, san: m.san, fen: m.fen })) : [],
+      true,
+    ),
   );
+  const view = useTreeView(tree);
+  const mainNodes = useMemo(() => mainline(tree), [tree]);
+  useTreeKeyboard(dispatch, !!finished);
+
+  // Open a finished game at its final position.
+  const openedAtEnd = useRef<string | null>(null);
+  useEffect(() => {
+    if (finished && openedAtEnd.current !== treeKey) {
+      openedAtEnd.current = treeKey;
+      dispatch({ type: 'last' });
+    }
+  }, [finished, treeKey, dispatch]);
+
+  const reviewFens = useMemo(() => [tree.nodes[tree.rootId].fen, ...mainNodes.map((n) => n.fen)], [tree, mainNodes]);
+  const gameReview = useGameReview(reviewFens, !!finished);
+  const moveReviews = useMemo(
+    () => reviewLine(mainNodes.map((n) => ({ id: n.id, uci: n.uci!, color: n.color! })), gameReview.evals),
+    [mainNodes, gameReview.evals],
+  );
+  const reviewsById = useMemo(() => {
+    const map: Record<string, MoveReview> = {};
+    for (const r of moveReviews) if (r) map[r.nodeId] = r;
+    return map;
+  }, [moveReviews]);
+  // Main-line index of the shown position, or of the main-line move the current variation branches from.
+  const mainIndex = useMemo(() => {
+    for (let i = view.path.length - 1; i >= 0; i--) if (view.path[i].mainline) return view.path[i].ply;
+    return 0;
+  }, [view.path]);
+  const nextMistake = moveReviews.findIndex((r, i) => i + 1 > mainIndex && !!r && (r.quality === 'mistake' || r.quality === 'blunder'));
 
   const onFlag = useCallback(() => {
     if (game) void act((g) => api.flag(g.id));
@@ -87,8 +132,9 @@ export function GamePage() {
     [totalPly],
   );
 
-  // Keyboard review: arrows step through moves, Home/End jump. Ignored while typing in a field or a dialog is open.
+  // Keyboard review during a live game (finished games use the tree's keyboard handling).
   useEffect(() => {
+    if (finished) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest('input, textarea, select, dialog[open]')) return;
@@ -101,16 +147,26 @@ export function GamePage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [select, shownPly, totalPly]);
+  }, [select, shownPly, totalPly, finished]);
 
-  const displayFen = useMemo(() => {
+  const liveFen = useMemo(() => {
     if (!game) return '';
     if (live && pending) return pending.fen;
     if (shownPly === 0) return game.initialFen;
     return game.moves[shownPly - 1]?.fen ?? game.fen;
   }, [game, live, pending, shownPly]);
+  const displayFen = finished ? view.current.fen : liveFen;
 
-  const analysis = useAnalysis(engine, displayFen, analysisOn && !!finished && !!displayFen);
+  const depth = ANALYSIS_DEPTHS[settings.analysisSpeed];
+  const analysis = useAnalysis(engine, displayFen, engineOn && !!finished && !!displayFen, depth, settings.engineLines);
+
+  const liveMaterial = useMemo(
+    () =>
+      game && !finished
+        ? materialFromHistory(game.initialFen, [...game.moves.slice(0, shownPly).map((m) => m.uci), ...(live && pending ? [pending.uci] : [])])
+        : null,
+    [game, finished, shownPly, live, pending],
+  );
 
   if (loadError) {
     return (
@@ -140,18 +196,27 @@ export function GamePage() {
   const topColor: Color = orientation === 'WHITE' ? 'BLACK' : 'WHITE';
   const bottomColor: Color = orientation;
 
-  const movable: Color[] =
-    game.status === 'ACTIVE' && live && !pending && !busy
+  // Live games: only your own colours, on the live position. Finished games: both colours, as analysis.
+  const movable: Color[] = finished
+    ? ['WHITE', 'BLACK']
+    : game.status === 'ACTIVE' && live && !pending && !busy
       ? yourColors.filter((c) => c !== computerColor)
       : [];
 
-  const shownMove = shownPly > 0 ? (live && pending ? null : game.moves[shownPly - 1]) : null;
-  const lastUci = live && pending ? pending.uci : shownMove?.uci;
-  const lastMove = lastUci ? { from: lastUci.slice(0, 2), to: lastUci.slice(2, 4) } : null;
-  const shownSideToMove: Color = displayFen.split(' ')[1] === 'w' ? 'WHITE' : 'BLACK';
-  const shownSan = live && pending ? pending.san : shownMove?.san;
-  const inCheck = live && !pending ? game.inCheck : !!shownSan && /[+#]$/.test(shownSan);
-  const mat = material(displayFen);
+  let lastMove: { from: string; to: string } | null;
+  let checkColor: Color | null;
+  if (finished) {
+    lastMove = view.lastMove;
+    checkColor = view.checkColor;
+  } else {
+    const shownMove = shownPly > 0 ? (live && pending ? null : game.moves[shownPly - 1]) : null;
+    const lastUci = live && pending ? pending.uci : shownMove?.uci;
+    lastMove = lastUci ? { from: lastUci.slice(0, 2), to: lastUci.slice(2, 4) } : null;
+    const shownSan = live && pending ? pending.san : shownMove?.san;
+    const inCheck = live && !pending ? game.inCheck : !!shownSan && /[+#]$/.test(shownSan);
+    checkColor = inCheck ? (displayFen.split(' ')[1] === 'w' ? 'WHITE' : 'BLACK') : null;
+  }
+  const mat = finished ? view.material : liveMaterial!;
 
   const actingColor: Color | undefined = game.mode === 'LOCAL' ? game.sideToMove : undefined;
   const opponentOffered =
@@ -181,8 +246,18 @@ export function GamePage() {
       clockRunning={clock.running === c}
       toMove={game.status === 'ACTIVE' && game.sideToMove === c}
       online={isOnline && socket.presence ? (c === 'WHITE' ? socket.presence.white : socket.presence.black) : undefined}
+      thinking={thinking && c === computerColor}
     />
   );
+
+  const arrows: BoardArrow[] = [];
+  if (finished && engineOn && !analysis.terminal) {
+    analysis.lines.slice(0, 2).forEach((line, i) => {
+      const uci = line.pv[0];
+      if (uci) arrows.push({ from: uci.slice(0, 2), to: uci.slice(2, 4), color: i === 0 ? 'rgba(52, 181, 133, 0.9)' : 'rgba(52, 181, 133, 0.4)' });
+    });
+  }
+  const barLine = finished && engineOn ? (analysis.lines[0] ?? null) : null;
 
   const copyLink = async () => {
     try {
@@ -216,25 +291,46 @@ export function GamePage() {
     }
   };
 
+  const exportAnalysis = () => {
+    const pgn = toPgn(
+      tree,
+      {
+        Event: `Chess Arena ${MODE_LABEL[game.mode]} game (analysis)`,
+        Site: window.location.origin,
+        Date: game.createdAt.slice(0, 10).replace(/-/g, '.'),
+        White: game.white.name,
+        Black: game.black.name,
+        Annotator: 'Chess Arena',
+      },
+      pgnResult(game.result),
+    );
+    downloadText(`chess-arena-${game.id.slice(0, 8)}-analysis.pgn`, pgn, 'application/x-chess-pgn');
+  };
+
+  const variations = finished && hasVariations(tree);
+  const canBack = finished ? view.current.parentId !== null : shownPly > 0;
+  const canForward = finished ? view.current.children.length > 0 : shownPly < totalPly;
+
   return (
-    <main className="page game-page">
+    <main className={`page game-page${focus ? ' focus' : ''}`}>
       <div className="game-layout">
         <section className="board-column" aria-label="Board">
           {playerBar(topColor)}
           <div className="board-row">
-            {finished && analysisOn && <EvalBar line={analysis.lines[0] ?? null} flipped={orientation === 'BLACK'} />}
+            {finished ? (
+              <EvalBar line={barLine} flipped={orientation === 'BLACK'} />
+            ) : (
+              // Keeps the board the same size when a game ends and the evaluation bar appears.
+              <div className="eval-bar" style={{ visibility: 'hidden' }} aria-hidden="true" />
+            )}
             <Board
               fen={displayFen}
               orientation={orientation}
               movableColors={movable}
               lastMove={lastMove}
-              checkColor={inCheck ? shownSideToMove : null}
-              onMove={(uci) => void submitMove(uci)}
-              arrows={
-                finished && analysisOn && analysis.lines[0]?.pv[0]
-                  ? [{ from: analysis.lines[0].pv[0].slice(0, 2), to: analysis.lines[0].pv[0].slice(2, 4) }]
-                  : []
-              }
+              checkColor={checkColor}
+              onMove={(uci) => (finished ? dispatch({ type: 'play', uci }) : void submitMove(uci))}
+              arrows={arrows}
             />
           </div>
           {playerBar(bottomColor)}
@@ -252,28 +348,55 @@ export function GamePage() {
                 {statusLine}
               </p>
             </div>
-            {isOnline && socket.status !== 'open' && <span className="badge badge-warn">Reconnecting…</span>}
+            <div className="toolbar">
+              {isOnline && socket.status !== 'open' && (
+                <span className="badge badge-warn">
+                  <span className="dot pulse" /> Reconnecting…
+                </span>
+              )}
+              {isOnline && socket.status === 'open' && (
+                <span className="badge badge-accent" title="Live connection">
+                  <span className="dot" /> Live
+                </span>
+              )}
+              <button
+                className={`icon-btn focus-toggle${focus ? ' active' : ''}`}
+                onClick={() => setFocus((f) => !f)}
+                aria-pressed={focus}
+                aria-label="Focus mode"
+                title="Focus mode: larger board"
+              >
+                <Icon name={focus ? 'collapse' : 'expand'} />
+              </button>
+            </div>
           </div>
+
+          {finished && view.opening && (
+            <p className="opening-line">
+              <Icon name="book" size={15} />
+              <span className="eco">{view.opening.eco}</span> {view.opening.name}
+            </p>
+          )}
 
           {notice && (
             <div className="notice" role="alert">
               <span>{notice}</span>
               <button className="icon-btn" aria-label="Dismiss" onClick={() => notify(null)}>
-                ✕
+                <Icon name="close" size={16} />
               </button>
             </div>
           )}
 
           {game.status === 'WAITING_FOR_OPPONENT' && (
             <div className="waiting-room">
-              <p>Share this code or link with your opponent. The game starts as soon as they join.</p>
+              <p style={{ margin: 0 }}>Share this code or link with your opponent. The game starts as soon as they join.</p>
               <p className="room-code" aria-label="Room code">
                 {game.roomCode}
               </p>
               <div className="copy-row">
                 <input className="input" readOnly value={roomLink} aria-label="Invite link" onFocus={(e) => e.target.select()} />
                 <button className="btn btn-primary" onClick={copyLink}>
-                  {copied ? 'Copied' : 'Copy link'}
+                  <Icon name={copied ? 'check' : 'copy'} /> {copied ? 'Copied' : 'Copy link'}
                 </button>
               </div>
             </div>
@@ -303,66 +426,106 @@ export function GamePage() {
           )}
           {youOffered && <p className="muted small">Draw offer sent. Waiting for your opponent.</p>}
 
-          <div className="moves-panel">
-            <MoveList
-              moves={game.moves}
-              shownPly={shownPly}
-              pendingSan={pending?.san ?? null}
-              initialFen={game.initialFen}
-              onSelect={select}
+          {finished && (
+            <EvalGraph
+              evals={gameReview.evals}
+              reviews={moveReviews}
+              current={mainIndex}
+              onSelect={(i) => dispatch({ type: 'goto', id: i === 0 ? tree.rootId : mainNodes[i - 1].id })}
+              done={gameReview.done}
+              total={gameReview.total}
+              failed={gameReview.failed}
             />
+          )}
+
+          <div className="moves-panel">
+            {finished ? (
+              <MoveTree tree={tree} dispatch={dispatch} reviews={reviewsById} />
+            ) : (
+              <MoveList moves={game.moves} shownPly={shownPly} pendingSan={pending?.san ?? null} initialFen={game.initialFen} onSelect={select} />
+            )}
           </div>
-          <ReviewControls shownPly={shownPly} lastPly={totalPly} onSelect={select} />
+          {finished ? (
+            <ReviewControls
+              onFirst={() => dispatch({ type: 'first' })}
+              onPrev={() => dispatch({ type: 'back' })}
+              onNext={() => dispatch({ type: 'forward' })}
+              onLast={() => dispatch({ type: 'last' })}
+              canBack={canBack}
+              canForward={canForward}
+            />
+          ) : (
+            <ReviewControls
+              onFirst={() => select(0)}
+              onPrev={() => select(shownPly - 1)}
+              onNext={() => select(shownPly + 1)}
+              onLast={() => select(totalPly)}
+              canBack={canBack}
+              canForward={canForward}
+            />
+          )}
           {!live && game.status === 'ACTIVE' && (
             <p className="muted small review-hint">
-              Reviewing move {shownPly}. <button className="link-btn" onClick={() => select(totalPly)}>Back to the game</button>
+              Reviewing move {shownPly}.{' '}
+              <button className="link-btn" onClick={() => select(totalPly)}>
+                Back to the game
+              </button>
             </p>
           )}
 
           {finished && (
-            <div className="analysis-panel">
-              <div className="analysis-header">
-                <h2>Engine analysis</h2>
-                <label className="switch">
-                  <input type="checkbox" checked={analysisOn} onChange={(e) => setAnalysisOn(e.target.checked)} />
-                  <span>{analysisOn ? 'On' : 'Off'}</span>
-                </label>
+            <>
+              <p className="muted small" style={{ margin: 0 }}>
+                Move pieces to explore variations. ← → step through moves, ↑ ↓ switch between alternatives. Analysis stays
+                in this tab and never changes the saved game.
+              </p>
+              <div className="toolbar">
+                <button className="btn btn-ghost btn-small" disabled={view.current.mainline} onClick={() => dispatch({ type: 'returnToMainline' })}>
+                  <Icon name="undo" size={16} /> Return to main line
+                </button>
+                <button className="btn btn-ghost btn-small" disabled={!variations} onClick={() => setConfirm('clear')}>
+                  <Icon name="trash" size={16} /> Clear variations
+                </button>
+                <button className="btn btn-ghost btn-small" onClick={exportAnalysis}>
+                  <Icon name="branch" size={16} /> Export analysis
+                </button>
               </div>
-              {analysisOn && (
-                <div className="engine-lines" aria-live="polite">
-                  {analysis.lines.length === 0 && <p className="muted small">Analysing…</p>}
-                  {analysis.lines.map((line) => (
-                    <div key={line.multipv} className="engine-line">
-                      <span className="engine-score">
-                        {line.mate != null ? `#${line.mate}` : ((line.cp ?? 0) > 0 ? '+' : '') + ((line.cp ?? 0) / 100).toFixed(2)}
-                      </span>
-                      <span className="engine-pv">{uciLineToSan(displayFen, line.pv).join(' ')}</span>
-                    </div>
-                  ))}
-                  {analysis.depth > 0 && <p className="muted small">Stockfish 19 lite · depth {analysis.depth}</p>}
-                </div>
-              )}
-            </div>
+              <EnginePanel
+                enabled={engineOn}
+                onToggle={setEngineOn}
+                fen={displayFen}
+                lines={analysis.lines}
+                depth={analysis.depth}
+                done={analysis.done}
+                terminal={analysis.terminal}
+                status={engineStatus}
+                onPlayLine={(ucis) => dispatch({ type: 'playLine', from: tree.currentId, ucis })}
+              />
+              <ReviewSummary
+                reviews={moveReviews}
+                whiteName={game.white.name}
+                blackName={game.black.name}
+                hasNext={nextMistake >= 0}
+                onNextMistake={() => nextMistake >= 0 && dispatch({ type: 'goto', id: mainNodes[nextMistake].id })}
+              />
+            </>
           )}
 
           <div className="controls">
-            <button className="btn btn-ghost" onClick={() => setFlipped((f) => !f)} title="Flip board">
-              Flip board
-            </button>
             {game.status === 'ACTIVE' && isPlayer && (
               <>
                 {game.mode !== 'ONLINE' && (
                   <button
                     className="btn btn-ghost"
                     disabled={!game.canUndo || busy || !!pending || thinking}
-                    onClick={() => act((g) => api.undo(g.id, g.ply))}
+                    onClick={() => act((g) => api.undo(g.id, g.ply, g.version))}
                   >
-                    Undo
+                    <Icon name="undo" size={16} /> Undo
                   </button>
                 )}
                 {game.mode !== 'COMPUTER' && (
                   <button className="btn btn-ghost" disabled={busy || youOffered || opponentOffered} onClick={() => setConfirm('draw')}>
-                    Offer draw
+                    <Icon name="handshake" size={16} /> Offer draw
                   </button>
                 )}
                 {canClaim && (
@@ -371,24 +534,26 @@ export function GamePage() {
                   </button>
                 )}
                 <button className="btn btn-danger-ghost" disabled={busy} onClick={() => setConfirm('resign')}>
-                  Resign
+                  <Icon name="flag" size={16} /> Resign
                 </button>
               </>
             )}
+            {finished && game.mode !== 'ONLINE' && (
+              <button className="btn btn-primary" onClick={rematch}>
+                {game.mode === 'LOCAL' ? 'Rematch (swap colours)' : 'Play again'}
+              </button>
+            )}
+            {finished && isOnline && isPlayer && <OnlineRematch game={game} act={act} />}
+            <button className="btn btn-ghost" onClick={() => setFlipped((f) => !f)} title="Flip board">
+              <Icon name="flip" size={16} /> Flip board
+            </button>
             {finished && (
-              <>
-                <a className="btn btn-ghost" href={api.pgnUrl(game.id)} download>
-                  Download PGN
-                </a>
-                {game.mode !== 'ONLINE' && (
-                  <button className="btn btn-primary" onClick={rematch}>
-                    {game.mode === 'LOCAL' ? 'Rematch (swap colours)' : 'Play again'}
-                  </button>
-                )}
-              </>
+              <button className="btn btn-ghost" onClick={() => void api.downloadPgn(game.id).catch((e: Error) => notify(e.message))}>
+                <Icon name="download" size={16} /> Download PGN
+              </button>
             )}
             <Link className="btn btn-ghost" to="/">
-              New game
+              <Icon name="plus" size={16} /> New game
             </Link>
           </div>
         </aside>
@@ -440,6 +605,18 @@ export function GamePage() {
           void act((g) => api.claimDraw(g.id));
         }}
       />
+      <ConfirmDialog
+        open={confirm === 'clear'}
+        title="Clear all variations?"
+        message="Every line you added will be removed. The game itself is not affected. This cannot be undone."
+        confirmLabel="Clear variations"
+        danger
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          setConfirm(null);
+          dispatch({ type: 'clearVariations' });
+        }}
+      />
 
       <Modal
         open={showResult && finished}
@@ -464,12 +641,48 @@ export function GamePage() {
       >
         <p className="result-reason">{game.termination ? capitalise(terminationText(game.termination)) : ''}</p>
         <p className="result-score">
-          {game.white.name} {game.result === 'WHITE_WIN' ? '1' : game.result === 'DRAW' ? '½' : '0'} –{' '}
-          {game.result === 'BLACK_WIN' ? '1' : game.result === 'DRAW' ? '½' : '0'} {game.black.name}
+          <span>{game.white.name}</span>
+          <span className="score">{resultScore(game.result)}</span>
+          <span>{game.black.name}</span>
         </p>
       </Modal>
     </main>
   );
+}
+
+/** Rematch for online games: one player asks, the other accepts or declines; the server enforces both sides. */
+function OnlineRematch({ game, act }: { game: GameView; act: (a: (g: GameView) => Promise<GameView>) => Promise<void> }) {
+  const navigate = useNavigate();
+  const mine = game.yourColors[0];
+  const offeredBy = game.rematchOfferedBy;
+  useEffect(() => {
+    if (game.rematchGameId) navigate(`/game/${game.rematchGameId}`);
+  }, [game.rematchGameId, navigate]);
+  if (game.rematchGameId) return null;
+  if (offeredBy && offeredBy !== mine) {
+    return (
+      <div className="offer-banner" role="alert" style={{ gridColumn: '1 / -1' }}>
+        <span>Your opponent wants a rematch with colours swapped.</span>
+        <div className="offer-actions">
+          <button className="btn btn-small btn-ghost" onClick={() => act((g) => api.declineRematch(g.id))}>
+            Decline
+          </button>
+          <button className="btn btn-small btn-primary" onClick={() => act((g) => api.requestRematch(g.id))}>
+            Accept rematch
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <button className="btn btn-primary" disabled={offeredBy === mine || game.rematchDeclined} onClick={() => act((g) => api.requestRematch(g.id))}>
+      {offeredBy === mine ? 'Rematch requested…' : game.rematchDeclined ? 'Rematch declined' : 'Request rematch'}
+    </button>
+  );
+}
+
+function pgnResult(result: GameView['result']): string {
+  return result === 'WHITE_WIN' ? '1-0' : result === 'BLACK_WIN' ? '0-1' : result === 'DRAW' ? '1/2-1/2' : '*';
 }
 
 function other(color: Color): Color {

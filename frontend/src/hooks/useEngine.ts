@@ -1,22 +1,34 @@
 import { useEffect, useState } from 'react';
 import type { Color, GameView } from '../api/types';
-import { StockfishEngine, type EngineLine } from '../engine/stockfish';
+import { StockfishEngine, type EngineLine, type EngineStatus } from '../engine/stockfish';
+import { isTerminal } from '../analysis/tree';
 
-/** One engine worker per game page, created lazily and terminated when the page unmounts. */
+/**
+ * One engine worker per consumer, created lazily and terminated when no longer needed or on unmount.
+ * Returns the engine with its status, so screens can show loading and failure states.
+ */
 export function useEngineInstance(needed: boolean) {
-  const [engine, setEngine] = useState<StockfishEngine | null>(null);
+  const [state, setState] = useState<{ engine: StockfishEngine | null; status: EngineStatus }>({ engine: null, status: 'loading' });
   useEffect(() => {
     if (!needed) return;
-    const instance = new StockfishEngine();
+    let instance: StockfishEngine;
+    try {
+      instance = new StockfishEngine();
+    } catch {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState({ engine: null, status: 'error' });
+      return;
+    }
+    instance.onStatus = (status) => setState({ engine: instance, status });
     // The worker is an external resource tied to this effect's lifetime, so it is created and published here.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setEngine(instance);
+    setState({ engine: instance, status: instance.status });
     return () => {
+      instance.onStatus = undefined;
       instance.terminate();
-      setEngine(null);
+      setState({ engine: null, status: 'loading' });
     };
   }, [needed]);
-  return engine;
+  return state;
 }
 
 /**
@@ -46,8 +58,8 @@ export function useComputerOpponent(
     let cancelled = false;
     const key = `${gameId}:${ply}`;
     const started = Date.now();
-    engine
-      .bestMove(fen, level)
+    const search = engine.bestMove(fen, level);
+    search.result
       .then(async (move) => {
         // A short minimum delay keeps very fast replies from feeling abrupt.
         const wait = Math.max(0, 350 - (Date.now() - started));
@@ -61,29 +73,32 @@ export function useComputerOpponent(
       });
     return () => {
       cancelled = true;
-      void engine.stop();
+      search.cancel();
     };
   }, [shouldMove, engine, fen, ply, gameId, level, gameRef, submitMove]);
 
   return shouldMove && doneKey !== `${gameId}:${ply}`;
 }
 
-/** Runs full-strength analysis on a position while enabled. */
-export function useAnalysis(engine: StockfishEngine | null, fen: string, enabled: boolean) {
-  const [result, setResult] = useState<{ fen: string; lines: EngineLine[] }>({ fen: '', lines: [] });
+/**
+ * Runs full-strength analysis on the shown position while enabled. Only the latest position is ever searched (see
+ * StockfishEngine); results are stored with the request they belong to, so a stale result is never displayed.
+ */
+export function useAnalysis(engine: StockfishEngine | null, fen: string, enabled: boolean, depth = 18, multiPv = 3) {
+  const [result, setResult] = useState<{ key: string; lines: EngineLine[]; done: boolean }>({ key: '', lines: [], done: false });
+  const terminal = enabled && !!fen && isTerminal(fen);
+  const key = `${fen}|${depth}|${multiPv}`;
 
   useEffect(() => {
-    if (!enabled || !engine) return;
-    let cancelled = false;
-    void engine.analyze(fen, 18, 3, (update) => {
-      if (!cancelled) setResult({ fen, lines: update });
+    if (!enabled || !engine || !fen || terminal) return;
+    const search = engine.analyze(fen, depth, multiPv, (update) => setResult({ key, lines: update, done: false }));
+    void search.result.then((best) => {
+      if (best !== null) setResult((r) => (r.key === key ? { ...r, done: true } : r));
     });
-    return () => {
-      cancelled = true;
-      void engine.stop();
-    };
-  }, [engine, fen, enabled]);
+    return () => search.cancel();
+  }, [engine, fen, enabled, depth, multiPv, terminal, key]);
 
-  const lines = enabled && result.fen === fen ? result.lines : [];
-  return { lines, depth: lines[0]?.depth ?? 0 };
+  const current = enabled && result.key === key ? result : null;
+  const lines = current?.lines ?? [];
+  return { lines, depth: lines[0]?.depth ?? 0, done: current?.done ?? false, terminal, targetDepth: depth };
 }

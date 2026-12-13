@@ -86,51 +86,50 @@ export function uciLineToSan(fen: string, uciMoves: string[], limit = 8): string
 }
 
 const VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const START_COUNTS: Record<string, number> = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 const ORDER = ['q', 'r', 'b', 'n', 'p'];
 
 export interface Material {
-  /** Pieces White has captured (i.e. missing black pieces), most valuable first, as FEN letters. */
+  /** Pieces White has captured, most valuable first, as FEN letters of the captured (black) pieces. */
   capturedByWhite: string[];
   capturedByBlack: string[];
-  /** Positive when White is ahead. */
+  /** Material on the board, positive when White is ahead. Promotions count as the promoted piece. */
   advantage: number;
 }
 
 /**
- * Captured pieces derived from the position. Promotions are handled by treating a promoted piece as replacing a pawn,
- * which keeps the display sensible without needing the move list.
+ * Captured pieces taken from the move history (replaying the UCI moves), so promotions and unusual start positions
+ * are reported correctly. The material balance is counted from the final position.
  */
-export function material(fen: string): Material {
-  const placement = fen.split(' ')[0];
-  const counts: Record<string, number> = {};
-  for (const ch of placement) {
-    if (/[pnbrqkPNBRQK]/.test(ch)) counts[ch] = (counts[ch] ?? 0) + 1;
-  }
-  const missing = (side: 'w' | 'b') => {
-    const letter = (p: string) => (side === 'w' ? p.toUpperCase() : p);
-    let extraPromoted = 0;
-    const result: string[] = [];
-    for (const p of ORDER) {
-      const have = counts[letter(p)] ?? 0;
-      const start = START_COUNTS[p];
-      if (p !== 'p' && have > start) extraPromoted += have - start;
-      if (p === 'p') {
-        const lost = Math.max(0, start - have - extraPromoted);
-        for (let i = 0; i < lost; i++) result.push(letter(p));
-      } else {
-        for (let i = 0; i < Math.max(0, start - have); i++) result.push(letter(p));
-      }
+export function materialFromHistory(initialFen: string, uciMoves: string[]): Material {
+  const chess = load(initialFen);
+  const capturedByWhite: string[] = [];
+  const capturedByBlack: string[] = [];
+  for (const uci of uciMoves) {
+    let move;
+    try {
+      move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    } catch {
+      break;
     }
-    return result;
-  };
-  const score = (upper: boolean) =>
-    Object.entries(counts)
-      .filter(([k]) => (k === k.toUpperCase()) === upper)
-      .reduce((sum, [k, n]) => sum + VALUES[k.toLowerCase()] * n, 0);
+    if (move.captured) {
+      if (move.color === 'w') capturedByWhite.push(move.captured);
+      else capturedByBlack.push(move.captured.toUpperCase());
+    }
+  }
+  const byValue = (a: string, b: string) => ORDER.indexOf(a.toLowerCase()) - ORDER.indexOf(b.toLowerCase());
   return {
-    capturedByWhite: missing('b'),
-    capturedByBlack: missing('w'),
-    advantage: score(true) - score(false),
+    capturedByWhite: capturedByWhite.sort(byValue),
+    capturedByBlack: capturedByBlack.sort(byValue),
+    advantage: materialBalance(chess.fen()),
   };
+}
+
+/** White's material minus Black's, in pawns. */
+export function materialBalance(fen: string): number {
+  let sum = 0;
+  for (const ch of fen.split(' ')[0]) {
+    const v = VALUES[ch.toLowerCase()];
+    if (v !== undefined) sum += ch === ch.toUpperCase() ? v : -v;
+  }
+  return sum;
 }

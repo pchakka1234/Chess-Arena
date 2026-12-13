@@ -65,6 +65,11 @@ export interface GameView {
   createdAt: string;
   updatedAt: string;
   finishedAt: string | null;
+  /** Increases with every change; sent back with moves so a stale view is always detected. */
+  version: number;
+  rematchOfferedBy: Color | null;
+  rematchDeclined: boolean;
+  rematchGameId: string | null;
 }
 
 export interface GameSummary {
