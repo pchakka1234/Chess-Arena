@@ -1,18 +1,22 @@
 # Development log
 
-Milestones recorded while building Chess Arena, with timestamps taken from the machine clock and git commits
-(times in UTC; the developer's local time is UTC−5). Durations are derived only from these recorded times.
+This log lists only times I can back up. Commit times come from `git log`, and the other entries are times I
+printed with `date -u` during the session. Local time is UTC−5. Anything I can't time exactly is marked
+"not timed". I didn't estimate those.
 
-| Time (UTC)           | Milestone | Source |
-| -------------------- | --------- | ------ |
-| 2026-12-13 20:45     | Session started; assignment and requirements reviewed | Claude session start |
-| 2026-12-13 20:46     | Environment verified (Docker, Compose, kubectl, Java, Node, Git) | command output |
-| 2026-12-13 20:47–20:51 | Blocked: Mac startup disk full; developer freed space | thread messages |
-| 2026-12-13 20:52     | Backend scaffolded (Spring Boot 4.2 via start.spring.io) | `date` output |
-| 2026-12-13 ~21:05    | Rules + perft tests passing (58 tests) | test run |
-| 2026-12-13 ~21:08–21:24 | Blocked: Docker Desktop unresponsive after the disk-full event; developer restarted it | thread messages |
-| 2026-12-13 21:17     | Commit: backend, schema, tests | git `5450833` |
-| 2026-12-13 ~21:26    | Full backend suite incl. Testcontainers integration tests passing (85 tests) | test run |
-| 2026-12-13 21:26     | Commit: React frontend, Dockerfiles, Compose | git `0c46359` |
-| 2026-12-13 21:27     | `docker compose up --build` started; all three services healthy ~2 min later | `date` + compose output |
-| 2026-12-13 21:30–21:36 | Manual browser check: local game, computer game, clocks, undo, resign, analysis | browser session |
+| Time (local, 2026-12-13) | Event | Evidence |
+| --- | --- | --- |
+| 15:45 | Session started: requirements reviewed, environment checked (Docker, Compose, kubectl, Java, Node, Git) | session start |
+| not timed | Blocked: the Mac's disk was full (0 bytes free). Pardhav freed about 20 GB. | thread messages |
+| not timed | Blocked: Docker Desktop stopped responding after the disk-full event. Pardhav restarted it. | thread messages |
+| 16:17:01 | Commit `5450833`: backend, chess rules, schema, rules and perft tests | git |
+| 16:27:21 | Commit `0c46359`: React frontend, Dockerfiles, Compose. Full backend suite passing (85 tests, including Testcontainers) | git |
+| 16:27:25 | `docker compose up --build` started. All services reported healthy within the same command. | `date` + compose output |
+| 16:30:31 | Commit `d77ee4c`: nginx Host fix found during the manual browser check | git |
+| 16:33:53 | Commit `1941904`: Vitest and Playwright tests (8/8 e2e passing against Compose) | git |
+| 16:34:41 | Kubernetes deploy started | `date` |
+| 16:37:34 | Commit `bca7d61`: Kubernetes manifests. Deployed and 8/8 e2e passing against Kubernetes. | git |
+| 16:39:40 | Commit `661193a`: layout fix and screenshots | git |
+
+Later milestones are listed in git history (`git log --date=iso`). Pardhav will check the final time breakdown
+against these records and their own.
