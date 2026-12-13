@@ -5,11 +5,17 @@ strength levels, or play a friend in a private online room. The Java backend che
 to PostgreSQL. That means a game survives a refresh, a closed tab or a server restart, and a browser can't
 put an illegal move into a game.
 
-![Game in progress](docs/screenshots/game.png)
+![Home page](docs/screenshots/home.png)
 
-| Post-game review with engine analysis | Phone layout |
+| Post-game review with variations and the evaluation graph | Analysis board with an imported PGN |
 | --- | --- |
-| ![Analysis](docs/screenshots/analysis.png) | ![Mobile](docs/screenshots/mobile-game.png) |
+| ![Analysis](docs/screenshots/analysis.png) | ![Analysis board](docs/screenshots/standalone.png) |
+| **Game in progress** | **Engine lines and move quality** |
+| ![Game](docs/screenshots/game.png) | ![Engine lines](docs/screenshots/analysis-lower.png) |
+
+| Phone: home | Phone: game | Phone: analysis board |
+| --- | --- | --- |
+| ![Mobile home](docs/screenshots/mobile-home.png) | ![Mobile game](docs/screenshots/mobile-game.png) | ![Mobile analysis](docs/screenshots/mobile-analysis.png) |
 
 ---
 
@@ -73,9 +79,9 @@ The backend needs JDK 21. The Maven Wrapper downloads Maven itself.
 
 - Click-to-move and drag-and-drop.
 - Highlights for the selected piece, legal moves (dots and capture rings), the last move and a king in check.
-- Coordinates, flip board, and four board themes.
-- A light or dark app theme.
-- Sounds, with a mute toggle.
+- Coordinates, flip board, four board themes (green, wood, slate, neutral) and three piece colourings.
+- A light or dark app theme, and a settings menu that is saved in the browser.
+- Sounds, with a mute toggle. Animations are turned off when the system asks for reduced motion.
 
 **Modes.**
 
@@ -84,20 +90,30 @@ The backend needs JDK 21. The Maven Wrapper downloads Maven itself.
   White, Black or a random colour. The engine's moves go through the same server validation as a human's.
 - *Online room*: a six-character code and a shareable link. Each seat is tied to one browser. A spectator or third
   browser is refused. Players reconnect automatically after a refresh or network loss and see whether their
-  opponent is connected. Updates arrive over WebSocket.
+  opponent is connected. Updates arrive over WebSocket. After the game either player can ask for a rematch; the
+  server records the request, and when the opponent accepts it creates a new game with colours swapped.
 
 **Clocks.** You can play untimed or with 1+0, 3+2, 5+0, 10+0 or 15+10. The server keeps the time and charges
 thinking time on each move. The browser only displays the countdown. When a displayed clock reaches zero, the
 browser asks the server to check for a flag fall.
 
-**Review.**
+**Review and analysis.**
 
 - SAN move list and step-through with the buttons or the ←/→/Home/End keys.
-- Captured pieces and the material balance.
-- Post-game Stockfish analysis with three lines, an eval bar and a best-move arrow.
-- PGN download.
+- Captured pieces and the material balance, worked out from the move history (so promotions count correctly).
+- After a game, the board becomes an analysis board. Moving a piece creates a variation, and variations can be
+  nested, collapsed, deleted, and walked with ←/→ (along a line) and ↑/↓ (between alternatives). Analysis lives
+  only in the browser tab and never calls the move API, so the saved game cannot change.
+- Stockfish with 1, 3 or 5 lines and three depth presets. Each move in a line is clickable and plays the line up
+  to that move as a variation. Only the latest position is searched; older searches are stopped.
+- An evaluation graph for the whole game (click to jump) and move classifications (best, good, inaccuracy,
+  mistake, blunder) with a per-player summary and a "next mistake" button.
+- Opening names from the Lichess openings dataset, matched by position so transpositions are recognised.
+- PGN download of the game, and export of the analysis with variations.
+- A standalone **analysis board** (`/analysis`): start from any position, paste a FEN, paste or upload a PGN
+  (variations and comments are read), set up a position with the editor, and export PGN.
 - Game history with stats by mode.
-- Unfinished games appear on the home page so you can resume them.
+- Unfinished games appear on the home page with a board preview so you can resume them.
 
 ## 3. Architecture
 
@@ -153,21 +169,22 @@ browser.
 | --- | --- |
 | `POST /api/games` | Create a local, computer or online game |
 | `GET /api/games` · `GET /api/stats` | The caller's games and stats |
-| `GET /api/games/{id}` | Full game state (moves, clocks, seats, status, claimable draws) |
-| `GET /api/games/{id}/legal-moves` | Legal moves in UCI |
-| `POST /api/games/{id}/moves` | `{uci, expectedPly}` |
+| `GET /api/games/{id}` | Full game state (moves, clocks, seats, status, claimable draws, version). Players only. |
+| `GET /api/games/{id}/legal-moves` | Legal moves in UCI. Players only. |
+| `POST /api/games/{id}/moves` | `{uci, expectedPly, expectedVersion}` |
 | `POST /api/games/{id}/undo` · `/resign` · `/flag` | Take back, resign, check for a flag fall |
 | `POST /api/games/{id}/draw/offer` · `/accept` · `/decline` · `/claim` | Draws |
-| `GET /api/games/{id}/pgn` | PGN export |
+| `GET /api/games/{id}/pgn` | PGN export. Players only. |
+| `POST /api/games/{id}/rematch` · `/rematch/decline` | Online rematch handshake |
 | `GET /api/rooms/{code}` · `POST /api/rooms/{code}/join` | Find and join an online room |
-| `WS /ws/games/{id}` | Send `{"type":"hello","token"}`; receive `game` and `presence` messages |
+| `WS /ws/games/{id}` | Send `{"type":"hello","token"}`; only a player of the game then receives `game` and `presence` messages |
 
 Errors share one shape, `{status, code, message}`, with these statuses:
 
 - `400`: malformed input.
 - `401`: missing or invalid token.
 - `403`: not your game, turn or pieces.
-- `404`: no such game or room.
+- `404`: no such game or room, or a game the caller is not playing in (so game ids can't be probed).
 - `409`: stale state, a concurrent update or a full room.
 - `422`: an illegal move or an action that isn't allowed now.
 
@@ -206,9 +223,9 @@ the last rows and restores the FEN and clocks from the row before.
 | --- | --- | --- |
 | `backend`: `ChessRulesTest` (53) | Each rule: castling legality, pins, en passant (including when it would expose the king), every promotion, SAN disambiguation and suffixes, each draw and end condition, FEN validation | pass |
 | `backend`: `PerftTest` (5) | Move-generation node counts for 5 standard perft positions (e.g. Kiwipete depth 3 = 97,862) | pass |
-| `backend`: `GameApiIntegrationTest` (27) | Real PostgreSQL via Testcontainers: create/persist/reload, validation and error codes, 6 concurrent moves → exactly 1 succeeds, optimistic locking, idempotent retry, undo, draws, threefold from stored history, computer games, clocks with an injected clock (charging, increment, flag fall, timeout vs insufficient material), rooms (join, full, permissions), PGN, stats | pass |
-| `frontend`: Vitest (15) | Move preview, promotion detection, material, clock formatting, UCI info parsing, move list component | pass |
-| `frontend`: Playwright (8) | Against the running stack: Scholar's-mate game with refresh and keyboard review, click and drag moves, underpromotion picker, undo, draw agreement, Stockfish reply, **two separate browsers** in an online room (sync, colour permissions, reconnect, invalid code, full room, resignation), phone viewport without horizontal scroll | pass on Compose (`:3300`) and Kubernetes (`:30300`) |
+| `backend`: `GameApiIntegrationTest` (32) | Real PostgreSQL via Testcontainers: create/persist/reload, validation and error codes, 6 concurrent moves → exactly 1 succeeds, optimistic locking, idempotent retry, undo, an undo-then-replay detected by version, draws, threefold from stored history, computer games, clocks with an injected clock (charging, increment, flag fall, timeout vs insufficient material), rooms (join, full, permissions), privacy (a stranger gets 404, no token gets 401), online rematch, PGN, stats | pass |
+| `frontend`: Vitest (55) | Analysis tree (variations, reuse of existing moves, deletion, promotion, navigation, RAV export), PGN import (nested variations, comments, NAGs, FEN header, size limits), move classification and win chances, opening lookup with transpositions, latest-only engine scheduling with a fake worker, captured pieces from history, settings validation, move-tree component, move preview, clocks | pass |
+| `frontend`: Playwright (11) | Against the running stack: Scholar's-mate game with refresh and keyboard review, click and drag moves, underpromotion picker, undo, draw agreement, Stockfish reply, **two separate browsers** in an online room (sync, colour permissions, reconnect, invalid code, full room, resignation, rematch with colours swapped, stranger refused), post-game variations that send **no** write requests and leave the saved game unchanged, the analysis board (FEN validation, PGN with variations, opening names), phone viewport without horizontal scroll | pass on Compose (`:3300`) and Kubernetes (`:30300`) |
 
 ```bash
 cd backend && ./mvnw test                     # needs Docker for Testcontainers
@@ -217,7 +234,9 @@ cd frontend && npx playwright install chromium && npm run test:e2e   # stack mus
 E2E_BASE_URL=http://localhost:30300 npm run test:e2e                  # against Kubernetes
 ```
 
-I also checked by hand that data survives restarts. After `docker compose down && docker compose up`, all games
+The second schema migration (`V2`) was applied to databases that already held games, in both Compose (67
+games) and Kubernetes (17 games), and every game was still readable afterwards. I also checked by hand that data
+survives restarts. After `docker compose down && docker compose up`, all games
 were still there. After deleting every pod in the `chess-arena` namespace, the game count was the same before and
 after. `.github/workflows/ci.yml` runs all three layers on every push. Its first run on GitHub passed all three jobs.
 
@@ -225,7 +244,7 @@ after. `.github/workflows/ci.yml` runs all three layers on every push. Its first
 
 ```
 backend/    Spring Boot app (chess/, game/, realtime/, player/, stats/, common/), Flyway migration, tests
-frontend/   React app (pages/, components/, hooks/, engine/, lib/, api/), nginx config, Vitest + Playwright tests
+frontend/   React app (pages/, components/, analysis/, hooks/, engine/, lib/, api/), opening data, nginx config, tests
 k8s/        Namespace, ConfigMap, PostgreSQL StatefulSet, backend and frontend Deployments and Services
 scripts/    k8s-deploy.sh, k8s-teardown.sh
 docs/       DECISIONS.md (trade-offs), DEVELOPMENT_LOG.md (timeline), screenshots/
@@ -244,9 +263,15 @@ transcripts/  How the AI development sessions are exported and redacted
 - **The computer runs in the player's browser.** The server validates every engine move, but it can't prove that a
   move came from Stockfish and not from the player. For an unrated mode that seems fine; a rated mode would run the
   engine server-side.
-- **Analysis is on demand.** It analyses the position you're looking at and doesn't classify every move as a
-  blunder, mistake and so on.
-- **No spectators**, no chat, no rematch handshake online, and no time-odds handicaps.
+- **Game review runs in the browser at depth 12.** That keeps a 40-move review to roughly half a minute on a
+  laptop, but classifications are less reliable than a deep server-side review. Results are cached per position
+  for the tab's session.
+- **Analysis is not saved to the server.** Variations live in the tab (the analysis board also keeps a copy in
+  session storage). Export PGN to keep them. In a finished game, analysis after the last game move is not part of
+  the exported PGN.
+- **The position editor is simple.** Click to place or remove pieces; there's no drag from the palette and no
+  en-passant field (it is always cleared).
+- **No spectators**, no chat, and no time-odds handicaps.
 
 ## 8. Troubleshooting
 
@@ -268,11 +293,14 @@ transcripts/  How the AI development sessions are exported and redacted
   runs as a separate program in a Web Worker.
 - [chesslib](https://github.com/bhlangonijr/chesslib) 1.3.7: Apache-2.0 (backend move generation).
 - [chess.js](https://github.com/jhlywa/chess.js) 1.4.0: BSD-2-Clause (client-side move preview).
-- [react-chessboard](https://github.com/Clariity/react-chessboard) 5.12.4: MIT. The piece images are the ones that
-  ship with this package.
+- [react-chessboard](https://github.com/Clariity/react-chessboard) 5.12.4: MIT. The piece shapes are the ones that
+  ship with this package; the "ivory" and "contrast" piece styles only change their fill colours.
+- Opening names: [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings), released to the public
+  domain (CC0). The source TSVs and a note are in `frontend/data/openings/`.
+- Fonts: Inter, Space Grotesk and JetBrains Mono via Fontsource, all under the SIL Open Font License 1.1.
 - React, Vite, Spring Boot, Hibernate, Flyway, PostgreSQL JDBC, Testcontainers, Playwright, Vitest: under their
   own open-source licenses (MIT / Apache-2.0 / BSD / PostgreSQL License).
 - Sounds are synthesized at runtime with the Web Audio API, so no audio files are bundled. The logo and favicon
-  were drawn for this project.
+  were drawn for this project, as were the mode illustrations and icons.
 
 The design decisions and trade-offs are in [docs/DECISIONS.md](docs/DECISIONS.md).

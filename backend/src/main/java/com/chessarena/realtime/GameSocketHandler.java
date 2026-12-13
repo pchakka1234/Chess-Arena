@@ -27,13 +27,14 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Pushes game state to everyone watching a game. Commands (moves, resignations...) still go through the REST API so
+ * Pushes game state to the players of a game. Commands (moves, resignations...) still go through the REST API so
  * that they share one validated, transactional code path; this socket only broadcasts the committed result and tracks
  * which players are connected.
  *
- * <p>Protocol: the client connects to {@code /ws/games/{id}} and sends {@code {"type":"hello","token":"..."}}. The
- * server replies with {@code game} messages after every committed change and {@code presence} messages when a player
- * connects or disconnects.
+ * <p>Protocol: the client connects to {@code /ws/games/{id}} and sends {@code {"type":"hello","token":"..."}}. Nothing
+ * is sent before that. If the token holds a seat in the game, the server sends the current {@code game}, then a
+ * {@code game} message after every committed change and {@code presence} messages when a player connects or
+ * disconnects. Any other token gets a {@code NOT_YOUR_GAME} error and the socket is closed.
  */
 @Component
 public class GameSocketHandler extends TextWebSocketHandler {

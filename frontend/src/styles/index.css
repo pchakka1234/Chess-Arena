@@ -1259,7 +1259,7 @@ button {
 /* Eval bar */
 .eval-bar {
   position: relative;
-  width: 22px;
+  width: 28px;
   border-radius: 6px;
   overflow: hidden;
   background: #2b2f2d;
@@ -1283,9 +1283,10 @@ button {
   left: 0;
   right: 0;
   text-align: center;
-  font-size: 0.6rem;
+  font-size: 0.56rem;
   font-weight: 700;
   font-family: var(--font-mono);
+  letter-spacing: -0.04em;
 }
 
 .eval-label-white {
@@ -2340,7 +2341,11 @@ button {
   }
 
   .eval-bar {
-    width: 14px;
+    width: 18px;
+  }
+
+  .eval-label {
+    display: none;
   }
 
   .clock {

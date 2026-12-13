@@ -20,6 +20,25 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 16:41:33 | Commit `3cc8038`: README, decisions, dev log, transcript guide, CI workflow | git |
 | 16:43:20 | Commit `4e0daf4`: health-check fix. Compose rebuilt and all three containers healthy, 8/8 e2e passing; clean-clone image build checked | git + command output |
 | 16:43:33 | Final full backend suite: 85 tests, 0 failures | `date` + Maven output |
+| 16:44:10 – 17:16:34 | Requirement review, licence and secret checks before publishing, push to GitHub, CI fixes (commits `b5c8c0d` to `5324552`); first CI run passed all three jobs | git |
+| 17:30 | Second round started: Pardhav's list of improvements (redesign, analysis tree, engine lines, review, analysis board, code-review fixes) | thread message time |
+| 17:52:24 | Frontend unit suite after the analysis tree, engine scheduler, review and openings work: 50 tests passing. Backend suite with privacy, version and rematch changes: 90 tests passing | Vitest output + Maven run |
+| 17:55:58 | Analysis board page built; first browser screenshots of the redesign reviewed | `date` |
+| 17:58:36 | Frontend unit suite: 55 tests passing; Playwright 10/10 against Compose (after one test fix; the screenshot script is skipped in normal runs) | Vitest output |
+| 17:58:54 | Commits `b27b4c6` (backend) and `502a0f9` (frontend) | git |
+| 18:00 – 18:02 | V2 migration checked on databases with existing games (Compose 67, Kubernetes 17); Kubernetes redeployed, 10/10 e2e passing on NodePort 30300; screenshots retaken | command output, `date` 18:02:45 |
 
-Later milestones are listed in git history (`git log --date=iso`). Pardhav will check the final time breakdown
-against these records and their own.
+Later milestones are listed in git history (`git log --date=iso`).
+
+## Time breakdown
+
+Only from the records above. Wall-clock time includes waiting on builds and test runs.
+
+| Phase | From – to (local) | Wall clock |
+| --- | --- | --- |
+| First build: backend, frontend, Docker, Kubernetes, tests, docs | 15:45 – 16:44 | about 1 h, including the disk-full and Docker restart blocks, which weren't timed separately |
+| Review, publishing checks, GitHub push and CI | 16:44 – 17:17 | about 33 min |
+| Second round of improvements up to verified commits | 17:30 – 17:59 | about 29 min |
+| Kubernetes check, screenshots, docs and push | 18:00 – see final commit time | see git |
+
+Pardhav will check this breakdown against their own records.

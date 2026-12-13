@@ -81,6 +81,74 @@ from playing into a position that has changed after an undo, a resignation or th
 Difficulty levels use Stockfish's own `Skill Level` (0–20) with depth and time limits, so a low level really does
 play weaker moves, not just faster ones.
 
+## Analysis tree, kept apart from the game
+
+The saved game and analysis are two different kinds of state, and the code keeps them apart:
+
+- **Game state** comes from the server (`useGame`). The only way to change it is a REST command that the backend
+  validates and stores.
+- **Analysis state** is an immutable tree in the browser (`analysis/tree.ts`). Each node holds its FEN, SAN, UCI,
+  parent and children; the first child is the main line. A reducer handles play, navigation, delete, collapse and
+  promote, so every change is a pure function that is easy to unit test.
+
+In a finished game the tree is built from the game's moves and marked `locked`: game moves can't be deleted or
+reordered, and every move made on the board becomes a variation. Moving on the board in that state dispatches to
+the reducer and never calls the API; a Playwright test records network traffic during analysis and asserts there
+are no write requests. Playing a move that already exists from a node moves to that node instead of adding a
+duplicate. Analysis is capped at 5,000 nodes so a runaway import can't freeze the tab.
+
+The standalone board uses the same tree unlocked, so a move at the end of the main line extends it. PGN import
+reads nested variations (RAV), comments, NAGs and a `FEN` header, rejects input over 200,000 characters, and
+validates FENs with chess.js before anything reaches the engine. Export writes the tree back as PGN with
+variations.
+
+## Engine scheduling: only the latest position matters
+
+Stepping quickly through a game used to queue a search for every position. The engine wrapper now keeps at most one
+running and one waiting search. A new request replaces the waiting one (which resolves to `null` without being
+sent) and sends `stop` to the running one. Output from a cancelled search is ignored, and lines from a shallower
+depth are dropped when a deeper one arrives, so the panel never mixes depths. This is tested with a fake worker.
+
+The game review (eval graph and move quality) uses a **second** worker at depth 12, so it doesn't compete with the
+interactive analysis. Each position's result is cached in memory and in session storage by FEN.
+
+## Move classification
+
+Each move is judged by how much it lowered the mover's chance of winning, using the logistic win-chance curve
+from centipawns that Lichess publishes (`50 + 50 * (2 / (1 + e^(-0.00368208 * cp)) - 1)`, cp clamped to ±1000).
+Loss in percentage points: below 2 or the engine's own choice is **best**, below 10 **good**, below 20
+**inaccuracy**, below 30 **mistake**, 30 or more **blunder**. Win chances rather than raw centipawns mean that
+dropping from +8 to +5 (still winning) isn't called a blunder, while +0.5 to −2 is. The thresholds are my choice;
+they are in one constant (`QUALITY_THRESHOLDS`) and documented here.
+
+## Openings
+
+Opening names come from the Lichess `chess-openings` dataset, which is public domain (CC0), so it can be bundled.
+A build script turns the TSVs into a 464 KB JSON file (62 KB gzipped) keyed by EPD, the FEN without move counters.
+Looking positions up, not move sequences, means transpositions are named correctly, and the deepest named position
+on the current path wins, so a line that leaves the book keeps its last opening name.
+
+## Privacy of games
+
+Before this change, anyone with a game id could read the game and its PGN. Game ids are random UUIDs, but they
+appear in URLs that get shared. Now reading a game, its legal moves, its PGN or its clock requires the player token
+of one of its seats; other callers get 404, so they can't even confirm the game exists. The WebSocket sends nothing
+until `hello` proves a seat. Joining an online room still works by room code, which is the intended way in.
+
+## Stale requests: ply plus version
+
+`expectedPly` alone missed one case: Black's move is undone and a different move is played at the same ply. A
+request prepared before the undo would then be accepted against a position the player never saw. Commands now also
+send `expectedVersion` (the Hibernate `@Version`), and the server rejects a mismatch with 409. Live updates over
+WebSocket are ordered by version too, instead of by timestamp.
+
+## Online rematch
+
+The first request records `rematchOfferedBy` on the finished game. The opponent's request (or Accept) creates a new
+active game with colours swapped, the same time control and both players' seats, and links it with
+`rematchGameId`, so both browsers move to it. The opponent can decline. All of this is checked on the server: only
+players of a finished online game can ask, and asking twice is idempotent.
+
 ## Data model
 
 There are two tables: `games` holds the current state for fast reads, and `moves` holds the full history. Storing
@@ -104,5 +172,7 @@ schema and Hibernate only validates it, so the database structure can't drift.
 ## Things I chose not to build
 
 - Accounts, ratings, matchmaking, chat and spectators: out of scope for the time budget.
-- Server-side engine analysis or per-move "blunder" classification: analysis is on demand in the browser.
+- Server-side engine analysis: review runs in the browser at a modest depth. A server-side worker pool would give
+  deeper and shareable reviews, at the cost of CPU on the server.
+- Saving analysis on the server: it stays in the browser and can be exported as PGN.
 - A multi-instance WebSocket fan-out (Redis or Postgres NOTIFY): one replica is enough here, and the README says so.
