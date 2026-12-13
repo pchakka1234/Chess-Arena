@@ -219,8 +219,7 @@ E2E_BASE_URL=http://localhost:30300 npm run test:e2e                  # against 
 
 I also checked by hand that data survives restarts. After `docker compose down && docker compose up`, all games
 were still there. After deleting every pod in the `chess-arena` namespace, the game count was the same before and
-after. `.github/workflows/ci.yml` runs all three layers. It hasn't run on GitHub yet because the repository hasn't
-been pushed.
+after. `.github/workflows/ci.yml` runs all three layers on every push. Its first run on GitHub passed all three jobs.
 
 ## 6. Project layout
 

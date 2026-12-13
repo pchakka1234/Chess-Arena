@@ -27,7 +27,7 @@ gap. **Not done** = not built.
 | Docker | One command, multi-stage builds, health checks, volume, no port conflicts, `.env.example` | Done | Port 3300; Postgres not published to the host |
 | Kubernetes | Namespace, StatefulSet, PVC, Secret, ConfigMap, probes, limits, deploy script, verified | Done | 8/8 Playwright tests passed against NodePort 30300 |
 | Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 85 backend + 15 frontend unit + 8 e2e tests |
-| CI | GitHub Actions | Partial | Workflow written and its YAML parses. It has never run, because nothing has been pushed |
+| CI | GitHub Actions | Done | First run on GitHub passed all three jobs: backend, frontend, and Compose + Playwright (run 49170436405) |
 | Docs | README, architecture, DB design, screenshots, limitations, troubleshooting, licenses, decisions | Done | `README.md`, `docs/DECISIONS.md` |
 | Process | Time log from real records, transcripts | Partial | `DEVELOPMENT_LOG.md` uses git and `date` only. Transcript export is a manual step for Pardhav (`transcripts/README.md`) |
 
