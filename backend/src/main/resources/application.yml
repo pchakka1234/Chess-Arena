@@ -17,6 +17,10 @@ spring:
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  # The app is only reached through its own nginx proxy, which forwards the browser's Host header.
+  # Spring Boot turns on X-Forwarded-* handling automatically on Kubernetes; that would make Tomcat
+  # report port 80 and Spring's same-origin CORS check would then reject the app's own requests.
+  forward-headers-strategy: none
   error:
     include-message: always
 

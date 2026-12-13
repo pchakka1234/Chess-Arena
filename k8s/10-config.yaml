@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chess-arena-config
+  namespace: chess-arena
+  labels:
+    app.kubernetes.io/part-of: chess-arena
+data:
+  POSTGRES_DB: chess_arena
+  DATABASE_URL: jdbc:postgresql://postgres:5432/chess_arena
+  JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+  BACKEND_URL: http://backend:8080
+# The database Secret (chess-arena-db) is created by scripts/k8s-deploy.sh with a random password,
+# so no credential is stored in this repository. See k8s/README.md.

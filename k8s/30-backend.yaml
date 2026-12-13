@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: chess-arena
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/part-of: chess-arena
+spec:
+  # One replica: WebSocket subscribers are held in memory, so a second replica would need a shared
+  # broker (see docs/DECISIONS.md). Game state itself is in PostgreSQL and safe under concurrency.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: backend
+        app.kubernetes.io/part-of: chess-arena
+    spec:
+      initContainers:
+        # Start the app only once PostgreSQL accepts connections, so Flyway does not fail on first boot.
+        - name: wait-for-postgres
+          image: postgres:17-alpine
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432; do echo waiting for postgres; sleep 2; done"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+      containers:
+        - name: backend
+          image: chess-arena-backend:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DATABASE_URL
+              valueFrom: { configMapKeyRef: { name: chess-arena-config, key: DATABASE_URL } }
+            - name: JAVA_TOOL_OPTIONS
+              valueFrom: { configMapKeyRef: { name: chess-arena-config, key: JAVA_TOOL_OPTIONS } }
+            - name: DATABASE_USERNAME
+              valueFrom: { secretKeyRef: { name: chess-arena-db, key: username } }
+            - name: DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: chess-arena-db, key: password } }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 200m, memory: 384Mi }
+            limits: { cpu: "1", memory: 640Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: chess-arena
+  labels:
+    app.kubernetes.io/name: backend
+    app.kubernetes.io/part-of: chess-arena
+spec:
+  selector:
+    app.kubernetes.io/name: backend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
