@@ -599,7 +599,8 @@ a {
 
 .game-layout {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(300px, 380px);
+  /* Board column sized to the viewport so the side panel sits right next to it. */
+  grid-template-columns: min(calc(100dvh - 200px), 760px, calc(100vw - 440px)) minmax(300px, 380px);
   gap: 1.5rem;
   justify-content: center;
   align-items: start;
@@ -609,7 +610,8 @@ a {
   display: grid;
   gap: 0.5rem;
   /* The board is as large as the viewport allows, leaving room for the two player bars and the header. */
-  width: min(100%, calc(100dvh - 200px), 760px);
+  width: 100%;
+  min-width: 0;
   min-width: 280px;
 }
 
