@@ -127,8 +127,7 @@ public class GameController {
     @PostMapping("/games/{id}/flag")
     public GameView flag(@PathVariable UUID id, @RequestHeader(PlayerTokens.HEADER) String token) {
         String hash = PlayerTokens.hash(token);
-        service.getForPlayer(id, hash);
-        return views.view(service.checkFlag(id), hash);
+        return views.view(service.checkFlag(id, hash), hash);
     }
 
     @PostMapping("/games/{id}/rematch")

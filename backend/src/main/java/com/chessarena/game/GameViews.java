@@ -55,8 +55,9 @@ public class GameViews {
                         m.getFenAfter(), m.getWhiteTimeMs(), m.getBlackTimeMs())).toList(),
                 clock(game),
                 game.getDrawOfferedBy(),
-                active && status.threefoldClaimable(),
-                active && status.fiftyMoveClaimable(),
+                // Claim flags are per viewer: only the player who may claim right now sees them.
+                active && status.threefoldClaimable() && service.mayClaim(game, status.sideToMove(), seats),
+                active && status.fiftyMoveClaimable() && service.mayClaim(game, status.sideToMove(), seats),
                 seats.stream().sorted().toList(),
                 !seats.isEmpty() && service.canUndo(game),
                 game.getCreatedAt(),

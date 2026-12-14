@@ -335,7 +335,10 @@ export function hasVariations(tree: AnalysisTree): boolean {
 
 export function isTerminal(fen: string): boolean {
   try {
-    return new Chess(fen).isGameOver();
+    // Only positions where no move can be played. The fifty-move rule and repetition are claims, so play (and
+    // analysis) can continue after them.
+    const chess = new Chess(fen);
+    return chess.isCheckmate() || chess.isStalemate() || chess.isInsufficientMaterial();
   } catch {
     return true;
   }

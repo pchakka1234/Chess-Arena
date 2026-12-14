@@ -52,7 +52,7 @@
   --border-strong: rgba(30, 40, 34, 0.2);
   --text: #16201b;
   --text-muted: #56615a;
-  --text-faint: #7d867f;
+  --text-faint: #5f6862;
   --accent: #1d7a58;
   --accent-strong: #156246;
   --accent-soft: rgba(29, 122, 88, 0.12);
@@ -311,6 +311,16 @@ button {
 .btn-quiet:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-2);
+}
+
+.btn-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 85%, #000);
 }
 
 .btn-danger-ghost {
@@ -2057,7 +2067,16 @@ button {
   margin: 0;
 }
 
+.result-score > span:not(.score) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .result-score .score {
+  flex: none;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 1.5rem;
   font-weight: 700;

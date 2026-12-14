@@ -61,7 +61,7 @@ The server keeps time; the client only displays it.
 - Elapsed time is charged when a move commits: `now − turn_started_at`, then the increment is added.
 - Each side's first move is free and the clock starts when both have moved. Online, this keeps the time someone
   spends sharing the link from being charged.
-- A flag fall is decided lazily on any request for that game, and by `POST /flag`, which the client calls when its
+- A flag fall is decided lazily, by `POST /flag` and by any player action on that game (move, undo, resign, draw), which the client calls when its
   display reaches zero. A move that arrives after the flag fell gets back the finished game (lost on time). It is not
   rejected with an error, so the timeout is committed instead of being rolled back with the failed move.
 - If the opponent of the player who ran out of time has no way to mate (for example, a lone king), the game is a
@@ -153,7 +153,13 @@ A review in the final round found two more gaps, both now closed and tested: the
 checking the caller's seat, and `GET /rooms/{code}` returned the full game to anyone with the code. The room lookup
 now returns a `RoomView` with only what a joiner needs (host name, open seat, clock), plus the game id for a caller
 who already holds a seat. Every write endpoint was checked with a stranger's token in an integration test; each is
-refused (404 or 403) and the game's version is unchanged afterwards.
+refused and the game's version is unchanged afterwards.
+
+The last QA round found that resign, the draw actions and `/flag` still loaded the game before checking the seat.
+A stranger could get 403 or 409 (revealing that a game exists and whether it has finished), and on a timed game whose
+clock had run out, a stranger's `resign` committed the flag fall and returned the full game. All of them now check
+the seat first, and the tests require exactly 404 for strangers on active, finished and timed-out games. Sockets that
+never send a valid `hello` are closed after 10 seconds, and a hello with a malformed token closes the socket.
 
 ## Stale requests: ply plus version
 

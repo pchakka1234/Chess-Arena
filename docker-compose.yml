@@ -28,6 +28,8 @@ services:
       DATABASE_USERNAME: ${POSTGRES_USER:-chess_arena}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-chess_arena_local}
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+    # Same limit as in Kubernetes, so the JVM sizes its heap from the container and not from the whole Docker VM.
+    mem_limit: 640m
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,6 +44,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+        # nginx resolves the backend's address once at startup, so it is restarted whenever Compose recreates the
+        # backend (for example after `docker compose up -d --build`).
+        restart: true
     restart: unless-stopped
 
 volumes:

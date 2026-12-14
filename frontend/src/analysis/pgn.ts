@@ -11,11 +11,51 @@ export function validateFen(fen: string): string {
   const trimmed = fen.trim().replace(/\s+/g, ' ');
   if (!trimmed) throw new ImportError('Enter a FEN.');
   if (trimmed.length > 120) throw new ImportError('That FEN is too long.');
+  let chess: Chess;
   try {
-    return new Chess(trimmed).fen();
+    chess = new Chess(normaliseCastling(trimmed));
   } catch (e) {
-    throw new ImportError(`Invalid FEN: ${e instanceof Error ? e.message : 'unrecognised position'}`);
+    // chess.js messages already start with "Invalid FEN:", so the prefix is only added when it is missing.
+    const detail = (e instanceof Error ? e.message : 'unrecognised position').replace(/^Invalid FEN:\s*/i, '');
+    throw new ImportError(`Invalid FEN: ${detail}`);
   }
+  // chess.js accepts a position where the side that just moved is in check, which can't arise in a game and makes
+  // Stockfish crash, so it is rejected here.
+  const [board, turn] = chess.fen().split(' ');
+  try {
+    if (new Chess(`${board} ${turn === 'w' ? 'b' : 'w'} - - 0 1`).inCheck()) {
+      throw new ImportError(`Invalid FEN: the side not to move (${turn === 'w' ? 'Black' : 'White'}) is in check.`);
+    }
+  } catch (e) {
+    if (e instanceof ImportError) throw e;
+  }
+  return chess.fen();
+}
+
+/**
+ * Drops castling rights whose king or rook is not on its starting square. chess.js keeps them, which lets a king
+ * "castle" without a rook and makes Stockfish crash.
+ */
+export function normaliseCastling(fen: string): string {
+  const fields = fen.split(' ');
+  if (fields.length < 3 || fields[2] === '-') return fen;
+  const squares = new Map<string, string>();
+  fields[0].split('/').forEach((row, r) => {
+    let file = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) file += Number(ch);
+      else squares.set('abcdefgh'[file++] + (8 - r), ch);
+    }
+  });
+  const needs: Record<string, [string, string, string, string]> = {
+    K: ['e1', 'K', 'h1', 'R'],
+    Q: ['e1', 'K', 'a1', 'R'],
+    k: ['e8', 'k', 'h8', 'r'],
+    q: ['e8', 'k', 'a8', 'r'],
+  };
+  const kept = [...fields[2]].filter((c) => needs[c] && squares.get(needs[c][0]) === needs[c][1] && squares.get(needs[c][2]) === needs[c][3]);
+  fields[2] = kept.length ? kept.join('') : '-';
+  return fields.join(' ');
 }
 
 export interface ParsedPgn {
@@ -41,6 +81,8 @@ const SUFFIX_NAGS: Record<string, number> = { '!': 1, '?': 2, '!!': 3, '??': 4, 
 
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
+  // "%" at the start of a line is the PGN escape mechanism: the rest of the line is ignored.
+  text = text.replace(/^%.*$/gm, '');
   const re =
     /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]|\{([^}]*)\}|;([^\n]*)|(\()|(\))|\$(\d+)|(1-0|0-1|1\/2-1\/2|\*)|(\d+\.+)|([^\s(){};[\]]+)/g;
   let m: RegExpExecArray | null;
@@ -56,6 +98,8 @@ function tokenize(text: string): Token[] {
     else if (m[10]) {
       // A move, possibly with its number and suffix annotations attached ("12.Nf3!?").
       const raw = m[10].replace(/^\d+\.+/, '');
+      if (raw === 'e.p.' || raw === 'ep') continue; // an en-passant remark after the capture, not a move
+      if (raw === '--' || raw === 'Z0') throw new ImportError('Null moves ("--") are not supported.');
       const suffix = raw.match(/[!?]+$/)?.[0] ?? '';
       const san = raw.slice(0, raw.length - suffix.length);
       if (!san) {

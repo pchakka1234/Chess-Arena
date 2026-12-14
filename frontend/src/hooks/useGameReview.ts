@@ -42,7 +42,9 @@ export function useGameReview(fens: string[], enabled: boolean) {
   const key = fens.join('|');
   const [version, setVersion] = useState(0);
   const missing = useMemo(() => (enabled ? fens.filter((f) => !cached(f) && !terminalEval(f)) : []), [enabled, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { engine, status } = useEngineInstance(enabled && missing.length > 0);
+  // Recomputed after every stored result (version changes), so the worker is released once the review is complete.
+  const pending = enabled && version >= 0 && missing.some((f) => !cached(f));
+  const { engine, status } = useEngineInstance(pending);
 
   useEffect(() => {
     if (!engine || missing.length === 0) return;

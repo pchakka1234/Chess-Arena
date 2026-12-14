@@ -236,3 +236,31 @@ describe('PGN round trips and edge cases', () => {
     expect(continuationPgn(createTree(START, seed(['e4']), true), {})).toBeNull();
   });
 });
+
+describe('FEN validation messages', () => {
+  it('says "Invalid FEN" once, not twice', () => {
+    for (const fen of ['garbage', '8/8/8/8/8/8/8/4K3 w - - 0 1']) {
+      let message = '';
+      try {
+        validateFen(fen);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toMatch(/^Invalid FEN: /);
+      expect(message).not.toMatch(/Invalid FEN:.*Invalid FEN/);
+    }
+  });
+});
+
+describe('illegal positions from a FEN', () => {
+  it('drops castling rights without a king and rook at home', () => {
+    expect(validateFen('4k3/8/8/8/8/8/8/4K3 w KQkq - 0 1').split(' ')[2]).toBe('-');
+  });
+  it('rejects a position where the side not to move is in check', () => {
+    expect(() => validateFen('4k3/8/8/8/8/8/4R3/4K3 w - - 0 1')).toThrow(ImportError);
+  });
+  it('skips e.p. remarks and reports null moves', () => {
+    expect(() => parsePgn('1. e4 d5 2. e5 f5 3. exf6 e.p. *')).not.toThrow();
+    expect(() => parsePgn('1. e4 -- 2. d4 *')).toThrow(/Null moves/);
+  });
+});

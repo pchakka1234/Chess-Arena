@@ -1,12 +1,17 @@
+import type { PositionEval } from '../analysis/review';
 import type { EngineLine } from '../engine/stockfish';
 
 /** Evaluation from White's point of view as a bar; mate scores fill the bar completely. */
-export function EvalBar({ line, flipped }: { line: EngineLine | null; flipped: boolean }) {
+/** `terminal` is the result of a finished position (checkmate or a draw), where the engine has no line to report. */
+export function EvalBar({ line, flipped, terminal = null }: { line: EngineLine | null; flipped: boolean; terminal?: PositionEval | null }) {
   let whiteShare = 50;
   let label = '0.0';
-  if (line?.mate != null) {
+  if (terminal) {
+    whiteShare = terminal.white;
+    label = terminal.mate === 0 ? '#' : '½';
+  } else if (line?.mate != null) {
     whiteShare = line.mate > 0 ? 100 : 0;
-    label = `M${Math.abs(line.mate)}`;
+    label = `${line.mate > 0 ? '' : '-'}M${Math.abs(line.mate)}`;
   } else if (line?.cp != null) {
     // Logistic mapping so small advantages are visible and large ones saturate.
     whiteShare = 100 / (1 + Math.exp(-line.cp / 250));

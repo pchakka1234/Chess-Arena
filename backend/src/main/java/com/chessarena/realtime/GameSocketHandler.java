@@ -20,6 +20,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
@@ -44,6 +47,12 @@ public class GameSocketHandler extends TextWebSocketHandler {
     private static final String GAME_ID = "gameId";
     private static final String SEATS = "seats";
     private static final String PLAYER = "playerHash";
+    static final long HELLO_TIMEOUT_SECONDS = 10;
+    private static final ScheduledExecutorService HELLO_DEADLINES = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "ws-hello-deadline");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final GameService service;
     private final GameViews views;
@@ -69,7 +78,19 @@ public class GameSocketHandler extends TextWebSocketHandler {
         rawSession.getAttributes().put(GAME_ID, gameId);
         rawSession.getAttributes().put(SEATS, EnumSet.noneOf(PieceColor.class));
         sessionsByGame.computeIfAbsent(gameId, id -> ConcurrentHashMap.newKeySet()).add(session);
-        // Nothing is sent until the client proves with "hello" that it holds a seat in this game.
+        // Nothing is sent until the client proves with "hello" that it holds a seat in this game. A socket that never
+        // does is closed after a short deadline, so idle unauthenticated connections can't pile up.
+        HELLO_DEADLINES.schedule(() -> closeIfAnonymous(rawSession), HELLO_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private static void closeIfAnonymous(WebSocketSession rawSession) {
+        if (rawSession.isOpen() && rawSession.getAttributes().get(PLAYER) == null) {
+            try {
+                rawSession.close(CloseStatus.POLICY_VIOLATION.withReason("No hello received"));
+            } catch (IOException e) {
+                log.debug("Could not close an unauthenticated socket", e);
+            }
+        }
     }
 
     @Override
@@ -97,6 +118,7 @@ public class GameSocketHandler extends TextWebSocketHandler {
                 hash = PlayerTokens.hash(node.path("token").asString(null));
             } catch (ApiException e) {
                 send(session, Map.of("type", "error", "code", "INVALID_PLAYER_TOKEN"));
+                rawSession.close(CloseStatus.POLICY_VIOLATION.withReason("Invalid player token"));
                 return;
             }
             Game game;

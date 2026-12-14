@@ -153,7 +153,10 @@ public class GameService {
                 game.getWhiteTimeMs(), game.getBlackTimeMs(), now));
         game.setCurrentFen(applied.fenAfter());
         game.setPlyCount(ply);
-        game.setDrawOfferedBy(null);
+        // An offer stands until the opponent answers it or moves (FIDE 9.1.2), so the offerer's own move keeps it.
+        if (game.getDrawOfferedBy() != toMove) {
+            game.setDrawOfferedBy(null);
+        }
 
         PositionStatus status = rules.status(applied.fenAfter(), positionKeys(game));
         if (status.isOver()) {
@@ -202,7 +205,7 @@ public class GameService {
 
     @Transactional
     public Game resign(UUID id, PieceColor requested, String playerHash) {
-        Game game = get(id);
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         requireActive(game);
         if (flagIfOutOfTime(game, now)) {
@@ -218,7 +221,7 @@ public class GameService {
 
     @Transactional
     public Game offerDraw(UUID id, PieceColor requested, String playerHash) {
-        Game game = get(id);
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         requireActive(game);
         if (game.getMode() == GameMode.COMPUTER) {
@@ -238,7 +241,7 @@ public class GameService {
 
     @Transactional
     public Game respondToDraw(UUID id, PieceColor requested, boolean accept, String playerHash) {
-        Game game = get(id);
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         requireActive(game);
         if (flagIfOutOfTime(game, now)) {
@@ -256,10 +259,19 @@ public class GameService {
         return save(game, now);
     }
 
+    /** Whether a viewer with these seats may claim a draw now: only the player to move, and never on the computer's turn. */
+    public boolean mayClaim(Game game, PieceColor toMove, Set<PieceColor> seats) {
+        return seats.contains(toMove) && !isComputersTurn(game, toMove);
+    }
+
+    private static boolean isComputersTurn(Game game, PieceColor toMove) {
+        return game.getMode() == GameMode.COMPUTER && toMove == game.getComputerColor();
+    }
+
     /** Claims a draw by threefold repetition or the fifty-move rule; only the side to move may claim. */
     @Transactional
     public Game claimDraw(UUID id, String playerHash) {
-        Game game = get(id);
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         requireActive(game);
         if (flagIfOutOfTime(game, now)) {
@@ -267,6 +279,9 @@ public class GameService {
         }
         PieceColor toMove = rules.sideToMove(game.getCurrentFen());
         requireSeat(game, toMove, playerHash, "NOT_YOUR_TURN", "Only the player to move can claim a draw");
+        if (isComputersTurn(game, toMove)) {
+            throw ApiException.forbidden("NOT_YOUR_TURN", "Only the player to move can claim a draw");
+        }
         PositionStatus status = rules.status(game.getCurrentFen(), positionKeys(game));
         if (status.threefoldClaimable()) {
             game.finish(GameResult.DRAW, GameTermination.THREEFOLD_REPETITION, now);
@@ -280,8 +295,8 @@ public class GameService {
 
     /** Ends the game if the side to move has run out of time. Clients call this when their displayed clock hits zero. */
     @Transactional
-    public Game checkFlag(UUID id) {
-        Game game = get(id);
+    public Game checkFlag(UUID id, String playerHash) {
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         if (game.isActive() && flagIfOutOfTime(game, now)) {
             return save(game, now);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { GameView } from '../api/types';
 import { getPlayerToken } from '../lib/playerToken';
 
-export type SocketStatus = 'connecting' | 'open' | 'reconnecting';
+export type SocketStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
 export interface Presence {
   white: boolean;
   black: boolean;
@@ -46,9 +46,14 @@ export function useGameSocket(gameId: string, enabled: boolean, onGame: (game: G
           // Ignore malformed frames; the next full state message will resynchronise.
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         window.clearInterval(pingTimer);
         if (closed) return;
+        // 1003/1008: the server refused this socket (unknown game, not a player). Retrying cannot help.
+        if (event.code === 1003 || event.code === 1008) {
+          setStatus('closed');
+          return;
+        }
         setStatus('reconnecting');
         const delay = Math.min(10_000, 500 * 2 ** attempts++);
         retryTimer = window.setTimeout(connect, delay);

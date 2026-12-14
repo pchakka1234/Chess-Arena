@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { ImportError, MAX_IMPORT_CHARS, countGames, parsePgn, validateFen } from '../analysis/pgn';
-import { createTree, hasVariations, toPgn, type AnalysisTree } from '../analysis/tree';
+import { createTree, hasVariations, isTerminal, toPgn, type AnalysisTree } from '../analysis/tree';
+import { terminalEval } from '../analysis/review';
 import { useTree, useTreeKeyboard, useTreeView } from '../analysis/useTree';
 import { Board, type BoardArrow } from '../components/Board';
 import { EnginePanel } from '../components/analysis/EnginePanel';
@@ -21,14 +22,32 @@ const STORAGE_KEY = 'chess-arena.analysis';
 type Panel = 'moves' | 'import' | 'editor';
 
 /** Restores the last session's analysis (as PGN) so a refresh does not lose work. */
-function restore(): AnalysisTree {
+function restore(): Loaded {
   try {
     const saved = sessionStorage.getItem(STORAGE_KEY);
-    if (saved) return parsePgn(saved).tree;
+    if (saved) return keepHeaders(parsePgn(saved));
   } catch {
     /* ignore a corrupt or oversized save */
   }
-  return createTree(START_FEN);
+  return { tree: createTree(START_FEN), headers: {} };
+}
+
+/** A loaded tree and the headers of the game it came from (empty for a FEN or a new board). */
+interface Loaded {
+  tree: AnalysisTree;
+  headers: Record<string, string>;
+}
+
+/** Keeps an imported game's own headers for export. SetUp/FEN are rebuilt from the tree, and Result is kept apart. */
+function keepHeaders(parsed: { tree: AnalysisTree; headers: Record<string, string> }): Loaded {
+  const headers = Object.fromEntries(Object.entries(parsed.headers).filter(([k]) => k !== 'SetUp' && k !== 'FEN'));
+  return { tree: parsed.tree, headers };
+}
+
+/** The headers and result to export: the imported game's, or Chess Arena's defaults. */
+function exportHeaders(headers: Record<string, string>, extra: Record<string, string> = {}): [Record<string, string>, string] {
+  const { Result: result = '*', ...rest } = headers;
+  return [{ Event: 'Chess Arena analysis', ...rest, ...extra }, result];
 }
 
 /**
@@ -37,7 +56,7 @@ function restore(): AnalysisTree {
  */
 export function AnalysisPage() {
   const { settings } = useSettings();
-  const [base, setBase] = useState<{ key: number; tree: AnalysisTree }>(() => ({ key: 0, tree: restore() }));
+  const [base, setBase] = useState<{ key: number } & Loaded>(() => ({ key: 0, ...restore() }));
   const [tree, dispatch] = useTree(String(base.key), () => base.tree);
   const view = useTreeView(tree);
   const [flipped, setFlipped] = useState(false);
@@ -54,14 +73,15 @@ export function AnalysisPage() {
   // Keep a copy of the work in this tab's session storage.
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, toPgn(tree, { Event: 'Chess Arena analysis' }));
+      sessionStorage.setItem(STORAGE_KEY, toPgn(tree, ...exportHeaders(base.headers)));
     } catch {
       /* storage full or unavailable */
     }
-  }, [tree]);
+  }, [tree, base.headers]);
 
-  const load = (next: AnalysisTree) => {
-    setBase((b) => ({ key: b.key + 1, tree: next }));
+  const load = (next: AnalysisTree | Loaded) => {
+    const loaded = 'nodes' in next ? { tree: next, headers: {} } : next;
+    setBase((b) => ({ key: b.key + 1, ...loaded }));
     setEditorFen(null);
     setPanel('moves');
   };
@@ -75,14 +95,18 @@ export function AnalysisPage() {
     });
   }
 
-  const exportPgn = () => downloadText('chess-arena-analysis.pgn', toPgn(tree, { Event: 'Chess Arena analysis', Annotator: 'Chess Arena' }), 'application/x-chess-pgn');
+  const exportPgn = () => downloadText('chess-arena-analysis.pgn', toPgn(tree, ...exportHeaders(base.headers, { Annotator: 'Chess Arena' })), 'application/x-chess-pgn');
 
   return (
     <main className="page game-page analysis-page">
       <div className="game-layout">
         <section className="board-column" aria-label="Analysis board">
           <div className="board-row">
-            <EvalBar line={engineOn && editorFen === null ? (analysis.lines[0] ?? null) : null} flipped={orientation === 'BLACK'} />
+            <EvalBar
+              line={engineOn && editorFen === null ? (analysis.lines[0] ?? null) : null}
+              terminal={engineOn && editorFen === null && isTerminal(view.current.fen) ? terminalEval(view.current.fen) : null}
+              flipped={orientation === 'BLACK'}
+            />
             <Board
               fen={editorFen ?? view.current.fen}
               orientation={orientation}
@@ -109,7 +133,9 @@ export function AnalysisPage() {
             </button>
           </div>
           <p className="opening-line">
-            {view.opening ? (
+            {editorFen !== null ? (
+              <span className="faint">Place pieces, then analyse the position</span>
+            ) : view.opening ? (
               <>
                 <Icon name="book" size={15} />
                 <span className="eco">{view.opening.eco}</span> {view.opening.name}
@@ -208,7 +234,7 @@ export function AnalysisPage() {
   );
 }
 
-function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree) => void }) {
+function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (loaded: AnalysisTree | Loaded) => void }) {
   const [fenText, setFenText] = useState('');
   const [pgnText, setPgnText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -217,7 +243,7 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
   const games = pgnText.trim() ? countGames(pgnText) : 0;
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const attempt = (fn: () => AnalysisTree) => {
+  const attempt = (fn: () => AnalysisTree | Loaded) => {
     try {
       setError(null);
       onLoad(fn());
@@ -242,7 +268,7 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
       setError(null);
       return;
     }
-    attempt(() => parsePgn(text).tree);
+    attempt(() => keepHeaders(parsePgn(text)));
   };
 
   return (
@@ -300,7 +326,7 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
         </label>
       )}
       <div className="import-actions">
-        <button className="btn btn-primary" disabled={!pgnText.trim()} onClick={() => attempt(() => parsePgn(pgnText, gameIndex).tree)}>
+        <button className="btn btn-primary" disabled={!pgnText.trim()} onClick={() => attempt(() => keepHeaders(parsePgn(pgnText, gameIndex)))}>
           Load PGN
         </button>
         <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}>

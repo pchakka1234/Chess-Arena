@@ -1,4 +1,4 @@
-import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router';
+import { BrowserRouter, Link, NavLink, Route, Routes, useParams } from 'react-router';
 import { Icon } from './components/icons/Icon';
 import { SettingsMenu } from './components/SettingsMenu';
 import { SettingsProvider } from './lib/settings';
@@ -7,6 +7,12 @@ import { GamePage } from './pages/GamePage';
 import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
 import { JoinPage } from './pages/JoinPage';
+
+/** A fresh GamePage per game id, so a rematch never shows a late response for the previous game or keeps its view state. */
+function KeyedGamePage() {
+  const { gameId } = useParams();
+  return <GamePage key={gameId} />;
+}
 
 export function App() {
   return (
@@ -34,7 +40,7 @@ export function App() {
         <div id="content">
           <Routes>
             <Route path="/" element={<HomePage />} />
-            <Route path="/game/:gameId" element={<GamePage />} />
+            <Route path="/game/:gameId" element={<KeyedGamePage />} />
             <Route path="/analysis" element={<AnalysisPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/join/:code" element={<JoinPage />} />

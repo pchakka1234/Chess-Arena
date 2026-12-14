@@ -11,4 +11,5 @@ data:
   JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
   BACKEND_URL: http://backend:8080
 # The database Secret (chess-arena-db) is created by scripts/k8s-deploy.sh with a random password,
-# so no credential is stored in this repository. See k8s/README.md.
+# so no credential is stored in this repository. Deploy with that script (see the Kubernetes section of the README):
+# a plain `kubectl apply -f k8s/` leaves the pods waiting for the Secret.

@@ -34,6 +34,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        # Not ready while the database is unreachable; liveness stays independent of it so a DB outage doesn't
+        # restart the backend.
+        readiness:
+          include: readinessState,db
 
 chess-arena:
   # Comma-separated origins allowed to call the API directly (the bundled frontend uses a same-origin proxy).

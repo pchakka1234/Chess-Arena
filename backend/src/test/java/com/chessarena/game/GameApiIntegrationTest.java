@@ -584,14 +584,43 @@ class GameApiIntegrationTest {
 
             assertThat(move(id, stranger, "e7e5", 1).status()).isEqualTo(404);
             assertThat(undo(id, stranger, 1).status()).isEqualTo(404);
-            for (String action : List.of("resign", "draw/offer", "draw/accept", "draw/decline", "draw/claim", "rematch", "rematch/decline")) {
+            for (String action : STRANGER_ACTIONS) {
                 int status = call(post("/api/games/{id}/" + action, id), stranger, null).status();
-                assertThat(status).as(action).isIn(403, 404);
+                assertThat(status).as(action).isEqualTo(404);
             }
             assertThat(versionOf(id)).isEqualTo(before);
             JsonNode game = call(get("/api/games/{id}", id), owner, null).body();
             assertThat(game.path("status").asString()).isEqualTo("ACTIVE");
             assertThat(game.path("ply").asInt()).isEqualTo(1);
+        }
+
+        static final List<String> STRANGER_ACTIONS = List.of("resign", "draw/offer", "draw/accept", "draw/decline",
+                "draw/claim", "flag", "rematch", "rematch/decline");
+
+        @Test
+        void aFinishedGameAnswersStrangersWithTheSame404AsAMissingOne() throws Exception {
+            String owner = newToken();
+            String id = createLocal(owner).path("id").asString();
+            call(post("/api/games/{id}/resign", id), owner, null);
+            for (String action : STRANGER_ACTIONS) {
+                assertThat(call(post("/api/games/{id}/" + action, id), newToken(), null).status()).as(action).isEqualTo(404);
+            }
+        }
+
+        @Test
+        void aStrangerCannotTriggerOrReadAFlagFall() throws Exception {
+            String owner = newToken();
+            String id = call(post("/api/games"), owner, java.util.Map.of("mode", "LOCAL",
+                    "timeControl", java.util.Map.of("initialSeconds", 60, "incrementSeconds", 0))).body().path("id").asString();
+            move(id, owner, "e2e4", 0);
+            move(id, owner, "e7e5", 1);
+            clock.advance(Duration.ofSeconds(61)); // White has run out of time, but nobody has asked yet.
+            long before = versionOf(id);
+            for (String action : STRANGER_ACTIONS) {
+                assertThat(call(post("/api/games/{id}/" + action, id), newToken(), null).status()).as(action).isEqualTo(404);
+            }
+            assertThat(versionOf(id)).isEqualTo(before);
+            assertThat(call(post("/api/games/{id}/flag", id), owner, null).body().path("termination").asString()).isEqualTo("TIMEOUT");
         }
 
         @Test
@@ -633,6 +662,62 @@ class GameApiIntegrationTest {
             move(id, token, "e2e4", 0);
             assertThat(call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 1)).status()).isEqualTo(400);
             assertThat(versionOf(id)).isEqualTo(call(get("/api/games/{id}", id), token, null).body().path("version").asLong());
+        }
+
+        @Test
+        void badInputGetsAClientErrorNotAServerError() throws Exception {
+            String token = newToken();
+            assertThat(call(post("/api/games"), token, java.util.Map.of("mode", "LOCAL", "whiteName", "a\u0000b")).code())
+                    .isEqualTo("VALIDATION_FAILED");
+            assertThat(call(post("/api/games"), token, java.util.Map.of("mode", "LOCAL", "whiteName", "evil\u202Eeman")).code())
+                    .isEqualTo("VALIDATION_FAILED");
+            String id = createLocal(token).path("id").asString();
+            MvcResult wrongType = mvc.perform(post("/api/games/{id}/moves", id).header("X-Player-Token", token)
+                    .contentType(MediaType.TEXT_PLAIN).content("e2e4")).andReturn();
+            assertThat(wrongType.getResponse().getStatus()).isEqualTo(415);
+            MvcResult wrongAccept = mvc.perform(get("/api/games/{id}/pgn", id).header("X-Player-Token", token)
+                    .accept(MediaType.APPLICATION_JSON)).andReturn();
+            assertThat(wrongAccept.getResponse().getStatus()).isEqualTo(406);
+            MvcResult missing = mvc.perform(get("/api/games/{id}", UUID.randomUUID()).header("X-Player-Token", token)
+                    .accept(MediaType.TEXT_HTML)).andReturn();
+            assertThat(missing.getResponse().getStatus()).isEqualTo(404);
+        }
+
+        @Test
+        void onlyThePlayerToMoveSeesAndMayUseADrawClaim() throws Exception {
+            String host = newToken();
+            String guest = newToken();
+            String id = onlineGame(host, guest);
+            String[] shuffle = {"g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"};
+            for (int ply = 0; ply < shuffle.length; ply++) {
+                assertThat(move(id, ply % 2 == 0 ? host : guest, shuffle[ply], ply).status()).isEqualTo(200);
+            }
+            // White (the host) is to move in a position that has now occurred three times.
+            assertThat(call(get("/api/games/{id}", id), host, null).body().path("threefoldClaimable").asBoolean()).isTrue();
+            assertThat(call(get("/api/games/{id}", id), guest, null).body().path("threefoldClaimable").asBoolean()).isFalse();
+            assertThat(call(post("/api/games/{id}/draw/claim", id), guest, null).code()).isEqualTo("NOT_YOUR_TURN");
+        }
+
+        @Test
+        void aDrawCannotBeClaimedOnTheComputersTurn() throws Exception {
+            String token = newToken();
+            String id = call(post("/api/games"), token, java.util.Map.of("mode", "COMPUTER", "color", "WHITE", "computerLevel", 1))
+                    .body().path("id").asString();
+            JsonNode state = playAll(id, token, "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1");
+            // Black (the computer) is to move in a position seen for the third time.
+            assertThat(state.path("threefoldClaimable").asBoolean()).isFalse();
+            assertThat(call(post("/api/games/{id}/draw/claim", id), token, null).code()).isEqualTo("NOT_YOUR_TURN");
+            assertThat(call(get("/api/games/{id}", id), token, null).body().path("status").asString()).isEqualTo("ACTIVE");
+        }
+
+        @Test
+        void aDrawOfferStandsUntilTheOpponentAnswersOrMoves() throws Exception {
+            String host = newToken();
+            String guest = newToken();
+            String id = onlineGame(host, guest);
+            call(post("/api/games/{id}/draw/offer", id), host, null);
+            assertThat(move(id, host, "e2e4", 0).body().path("drawOfferedBy").asString()).isEqualTo("WHITE");
+            assertThat(move(id, guest, "e7e5", 1).body().path("drawOfferedBy").isNull()).isTrue();
         }
 
         private String onlineGame(String host, String guest) throws Exception {

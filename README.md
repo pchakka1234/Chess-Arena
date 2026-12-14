@@ -32,6 +32,8 @@ dependencies (the backend image builds with the official `maven:3.10.2-eclipse-t
 dependency downloads retry with backoff if Maven Central rate-limits). Later starts take seconds.
 
 To use a different port, or to override the default database password, copy `.env.example` to `.env` and edit it.
+The password is only applied when the database volume is first created: changing it later needs `docker compose down -v`,
+which deletes saved games.
 
 ```bash
 docker compose down        # stop and keep data
@@ -57,7 +59,7 @@ on a 4 GB Docker Desktop VM.
 docker run -d --name chess-arena-dev-db -e POSTGRES_DB=chess_arena -e POSTGRES_USER=chess_arena \
   -e POSTGRES_PASSWORD=chess_arena_local -p 55432:5432 postgres:17-alpine
 
-cd backend && DATABASE_URL=jdbc:postgresql://localhost:55432/chess_arena ./mvnw spring-boot:run
+cd backend && DATABASE_URL=jdbc:postgresql://localhost:55432/chess_arena DATABASE_PASSWORD=chess_arena_local ./mvnw spring-boot:run
 cd frontend && npm ci && npm run dev      # http://localhost:5173, proxies /api and /ws to :8080
 ```
 
@@ -191,18 +193,22 @@ browser.
 | `POST /api/rooms/{code}/join` | Join an online room |
 | `WS /ws/games/{id}` | Send `{"type":"hello","token"}`; only a player of the game then receives `game` and `presence` messages |
 
-Errors share one shape, `{status, code, message}`, with these statuses:
+Errors are always JSON with one shape, `{code, message, timestamp}`, and these statuses:
 
-- `400`: malformed input.
+- `400`: malformed input or a failed validation (`MALFORMED_REQUEST`, `VALIDATION_FAILED`, `MALFORMED_MOVE`).
 - `401`: missing or invalid token.
-- `403`: not your game, turn or pieces.
-- `404`: no such game or room, or a game the caller is not playing in (so game ids can't be probed).
-- `409`: stale state, a concurrent update or a full room.
-- `422`: an illegal move or an action that isn't allowed now.
+- `403`: a player acting out of turn or with the other side's pieces (`NOT_YOUR_TURN`, `NOT_YOUR_PIECES`).
+- `404`: no such game or room, or a game the caller is not playing in, on every endpoint (so game ids can't be
+  probed).
+- `406` / `415`: an unsupported `Accept` or `Content-Type` header.
+- `409`: the action isn't possible now: stale state, a concurrent update, a finished game, a full room, nothing to
+  undo, no draw offer, a draw that can't be claimed, and similar.
+- `422`: an illegal move (`ILLEGAL_MOVE`, `WRONG_TURN`, `PROMOTION_REQUIRED`).
 
 ## 4. Database design
 
-Flyway migration `V1__create_games_and_moves.sql`. Hibernate only validates the schema; it never changes it.
+Flyway migrations `V1__create_games_and_moves.sql` and `V2__version_and_rematch.sql`. Hibernate only validates the
+schema; it never changes it.
 
 **games**: one row per game.
 
@@ -214,6 +220,7 @@ Flyway migration `V1__create_games_and_moves.sql`. Hibernate only validates the 
 - Clock settings, both remaining times and `turn_started_at`.
 - `draw_offered_by`.
 - `version` for optimistic locking, and timestamps.
+- From V2: `rematch_offered_by`, `rematch_declined` and `rematch_game_id` (a foreign key to the new game).
 
 Constraints make sure finished games have a result, computer games have a level and timed games have clocks.
 Indexes on each seat hash plus `updated_at` serve the "my games" list.
@@ -258,7 +265,7 @@ after. `.github/workflows/ci.yml` runs all three layers on every push. Its first
 backend/    Spring Boot app (chess/, game/, realtime/, player/, stats/, common/), Flyway migration, tests
 frontend/   React app (pages/, components/, analysis/, hooks/, engine/, lib/, api/), opening data, nginx config, tests
 k8s/        Namespace, ConfigMap, PostgreSQL StatefulSet, backend and frontend Deployments and Services
-scripts/    k8s-deploy.sh, k8s-teardown.sh
+scripts/    k8s-deploy.sh, k8s-teardown.sh, export-transcript.py
 docs/       DECISIONS.md (trade-offs), DEVELOPMENT_LOG.md (timeline), screenshots/
 transcripts/  AI transcripts: Claude conversation (prompts and replies), ChatGPT review excerpts
 ```
@@ -270,8 +277,9 @@ transcripts/  AI transcripts: Claude conversation (prompts and replies), ChatGPT
   same instance. Scaling out would need Postgres `LISTEN/NOTIFY` or Redis pub/sub to fan out events.
 - **No accounts.** A player's identity is their browser's token. Clearing site data loses access to past games,
   and a game can't be moved to another device.
-- **Online clocks stop being checked while both players are disconnected.** A flag is decided the next time anyone
-  acts or loads the game, which is correct but delayed. A scheduled sweep would finish abandoned games.
+- **Online clocks stop being checked while both players are disconnected.** A flag is decided when a player's
+  client reports it (`POST /flag`, sent when a displayed clock reaches zero) or when a player next acts on the
+  game. Simply reading the game doesn't decide it, so this is correct but can be delayed. A scheduled sweep would finish abandoned games.
 - **The computer runs in the player's browser.** The server validates every engine move, but it can't prove that a
   move came from Stockfish and not from the player. For an unrated mode that seems fine; a rated mode would run the
   engine server-side.
@@ -298,7 +306,7 @@ transcripts/  AI transcripts: Claude conversation (prompts and replies), ChatGPT
 | `backend` stays unhealthy | `docker compose logs backend`. It waits for Postgres and runs Flyway on start. |
 | Backend tests fail with "Could not find a valid Docker environment" | Start Docker Desktop. Testcontainers needs it. |
 | Kubernetes pods are `Pending` / `OOMKilled` | Stop the Compose stack first (`docker compose stop`). Both together are tight on a 4 GB VM. |
-| `ErrImageNeverPulled` / old UI in Kubernetes | Run `./scripts/k8s-deploy.sh` without `--no-build`; it rebuilds the `:local` images and restarts. |
+| `ErrImagePull` / `ImagePullBackOff` / old UI in Kubernetes | Run `./scripts/k8s-deploy.sh` without `--no-build`; it rebuilds the `:local` images and restarts. |
 | Computer never moves | The engine is a ~1.8 MB WASM file under `/engine/`. Check the browser console for blocked workers or WASM. |
 | Lost access to games | They're tied to this browser's localStorage token. A private window gets a new identity. |
 

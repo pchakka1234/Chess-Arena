@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Color, GameView } from '../api/types';
-import { reviewLine, type MoveReview } from '../analysis/review';
-import { continuationPgn, continuationStart, createTree, hasVariations, mainline, toPgn } from '../analysis/tree';
+import { reviewLine, terminalEval, type MoveReview } from '../analysis/review';
+import { continuationPgn, continuationStart, createTree, hasVariations, isTerminal, mainline, toPgn } from '../analysis/tree';
 import { useTree, useTreeKeyboard, useTreeView } from '../analysis/useTree';
 import { Board, type BoardArrow } from '../components/Board';
 import { EnginePanel } from '../components/analysis/EnginePanel';
@@ -101,7 +101,15 @@ export function GamePage() {
   const nextMistake = moveReviews.findIndex((r, i) => i + 1 > mainIndex && !!r && (r.quality === 'mistake' || r.quality === 'blunder'));
 
   const onFlag = useCallback(() => {
-    if (game) void act((g) => api.flag(g.id));
+    // Both players' clocks reach zero together, so both browsers report the flag. The one that loses the race gets
+    // CONCURRENT_UPDATE even though the game ended correctly; it just loads the finished game instead of showing an error.
+    if (game)
+      void act((g) =>
+        api.flag(g.id).catch((e: unknown) => {
+          if (e instanceof ApiError && e.code === 'CONCURRENT_UPDATE') return api.getGame(g.id);
+          throw e;
+        }),
+      );
   }, [act, game]);
   const clock = useClock(game, receivedAt, onFlag);
 
@@ -137,7 +145,8 @@ export function GamePage() {
     if (finished) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest('input, textarea, select, dialog[open]')) return;
+      // The promotion picker is a role="dialog" overlay: arrow keys must not change the position behind it.
+      if (target.closest('input, textarea, select, dialog[open]') || document.querySelector('[role="dialog"]')) return;
       if (e.key === 'ArrowLeft') select(shownPly - 1);
       else if (e.key === 'ArrowRight') select(shownPly + 1);
       else if (e.key === 'Home') select(0);
@@ -322,7 +331,7 @@ export function GamePage() {
           {playerBar(topColor)}
           <div className="board-row">
             {finished ? (
-              <EvalBar line={barLine} flipped={orientation === 'BLACK'} />
+              <EvalBar line={barLine} terminal={finished && engineOn && displayFen && isTerminal(displayFen) ? terminalEval(displayFen) : null} flipped={orientation === 'BLACK'} />
             ) : (
               // Keeps the board the same size when a game ends and the evaluation bar appears.
               <div className="eval-bar" style={{ visibility: 'hidden' }} aria-hidden="true" />
@@ -361,9 +370,14 @@ export function GamePage() {
               )}
             </div>
             <div className="toolbar">
-              {isOnline && socket.status !== 'open' && (
+              {isOnline && (socket.status === 'connecting' || socket.status === 'reconnecting') && (
                 <span className="badge badge-warn">
                   <span className="dot pulse" /> Reconnecting…
+                </span>
+              )}
+              {isOnline && socket.status === 'closed' && (
+                <span className="badge badge-warn" title="Live updates are off for this game. Reload to try again.">
+                  Offline
                 </span>
               )}
               {isOnline && socket.status === 'open' && (
@@ -603,7 +617,7 @@ export function GamePage() {
         message={
           game.mode === 'LOCAL'
             ? `${colorName(game.sideToMove)} offers a draw. ${colorName(other(game.sideToMove))} can accept or decline.`
-            : 'Your opponent can accept or decline. The offer lapses when a move is played.'
+            : 'Your opponent can accept or decline. The offer stands until they answer it or make their next move.'
         }
         confirmLabel="Offer draw"
         onCancel={() => setConfirm(null)}

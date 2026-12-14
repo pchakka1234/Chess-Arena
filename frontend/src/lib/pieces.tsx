@@ -13,6 +13,9 @@ export const PIECE_STYLES: Record<PieceStyle, { label: string; white: string; bl
   contrast: { label: 'High contrast', white: '#ffffff', black: '#0b0b0b' },
 };
 
+const CONTRAST_HALO_DARK = 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1.5px #000)';
+const CONTRAST_HALO_LIGHT = 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1.5px #fff)';
+
 const cache = new Map<PieceStyle, PieceRenderObject>();
 
 export function piecesFor(style: PieceStyle): PieceRenderObject {
@@ -28,7 +31,8 @@ export function piecesFor(style: PieceStyle): PieceRenderObject {
         fill,
         svgStyle: {
           ...props?.svgStyle,
-          filter: style === 'contrast' ? 'drop-shadow(0 1px 1px rgba(0,0,0,0.45))' : undefined,
+          // High contrast adds a halo in the opposite colour, so every piece stands out from either square colour.
+          filter: style === 'contrast' ? (key.startsWith('w') ? CONTRAST_HALO_DARK : CONTRAST_HALO_LIGHT) : undefined,
         },
       });
   }

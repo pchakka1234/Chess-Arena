@@ -38,7 +38,8 @@ export function PlayerBar({
       <div className="player-info">
         <div className="player-name">
           <span>{player.name}</span>
-          {online !== undefined && (
+          {online !== undefined && !player.joined && <span className="presence presence-off">Not joined yet</span>}
+          {online !== undefined && player.joined && (
             <span className={`presence ${online ? 'presence-on' : 'presence-off'}`} title={online ? 'Connected' : 'Disconnected'}>
               <span className="dot" />
               <span className="hide-sm">{online ? 'Online' : 'Offline'}</span>
