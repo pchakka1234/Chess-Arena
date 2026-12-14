@@ -35,7 +35,9 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 23:04 – 23:09 | Engine timeouts and restart; rules review; 61 frontend unit tests passing; Compose rebuilt, a rematch race found by Playwright and fixed; 10/10 e2e | `date` 23:04:49, 23:09:09 |
 | 23:09 – 23:12 | Browser review in light and dark mode, every board theme and piece style, at 1280, 1024, 768 and 390 px; arrow overlap fixed | `date` 23:12:23 |
 | 23:12 – 23:15 | Commit `18d1ac5`; backend `verify` 95/95; persistence across a Compose restart (135 games before and after); Kubernetes redeployed with existing data (28 games), 10/10 e2e on NodePort 30300 (a first run right after the rollout had one failure in the phone-layout test; the rerun and three repeats of that test passed) | command output |
-| 23:15 – end | Docs, licence check, transcript export, push and CI | see final commit |
+| 23:15 – 23:17 | Docs, licence check, redacted transcript export (kept outside the repo for Pardhav's review), commit `a21d7c0` pushed | `date` 23:16:40 |
+| 23:17 – 23:19 | CI run #5: backend and frontend jobs passed; the Compose + Playwright job failed in "Start the stack" on all three attempts, before any test ran. The job log needs repository admin rights to download, so the cause isn't known | GitHub Actions API |
+| 23:19 – 23:24 | Clean clone of `a21d7c0` built and started under a separate Compose project on port 3311 with a fresh volume; 10/10 e2e passed (1 skipped). That project and its volume were then removed | command output, `date` 23:23:46 |
 
 Later milestones are listed in git history (`git log --date=iso`).
 
@@ -50,7 +52,11 @@ Only from the records above. Wall-clock time includes waiting on builds and test
 | Second round of improvements up to verified commits | 17:30 – 17:59 | about 29 min |
 | Kubernetes check, screenshots, docs, push and CI | 18:00 – 18:08 | about 8 min |
 | Break | 18:08 – 22:57 | not counted |
-| Final round: fixes, regression, docs, push | 22:58 – see final commit time | see the last row of the log and git |
+| Final round: review, fixes, regression, docs, push, clean-checkout check | 22:58 – 23:24 | about 26 min |
 | Gap between the first push and the second round (no work) | 17:17 – 17:30 | not counted |
+
+Total of the counted rows: about 1 h 32 min (15:45 – 17:17) + 38 min (17:30 – 18:08) + 26 min (22:58 – 23:24),
+roughly **2 h 36 min** of wall-clock time, plus a few minutes for this commit and CI. The first row includes the
+disk-full and Docker restart stalls, which weren't timed separately.
 
 Pardhav will check this breakdown against their own records.
