@@ -38,6 +38,10 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 23:15 – 23:17 | Docs, licence check, redacted transcript export (kept outside the repo for Pardhav's review), commit `a21d7c0` pushed | `date` 23:16:40 |
 | 23:17 – 23:19 | CI run #5: backend and frontend jobs passed; the Compose + Playwright job failed in "Start the stack" on all three attempts, before any test ran. The job log needs repository admin rights to download, so the cause isn't known | GitHub Actions API |
 | 23:19 – 23:24 | Clean clone of `a21d7c0` built and started under a separate Compose project on port 3311 with a fresh volume; 10/10 e2e passed (1 skipped). That project and its volume were then removed | command output, `date` 23:23:46 |
+| 23:24 – 23:28 | Summary posted; CI run #6 (`fd23666`) failed the same way | GitHub Actions API |
+| 23:28 – 23:35 | Pardhav read the job log (admin only): Maven Central answered `429 Too Many Requests` when the Maven Wrapper downloaded `apache-maven-3.10.3-bin.zip` in the backend image build | Pardhav's message |
+| 23:35 – 23:41 | Backend Dockerfile builds with the pinned `maven:3.10.2-eclipse-temurin-21-alpine` image instead of the wrapper (the wrapper stays for local use), with resolver retries on 429/5xx. Rebuilt; Compose 10/10 e2e (135 games kept); Kubernetes redeployed, 10/10 e2e on NodePort 30300; Kubernetes scaled back to 0 and Compose restarted | `date` 23:35:28, 23:39:22, command output |
+| 23:41 – | Docs, commit, push; the CI result for this commit is on GitHub Actions | git |
 
 Later milestones are listed in git history (`git log --date=iso`).
 
@@ -52,11 +56,12 @@ Only from the records above. Wall-clock time includes waiting on builds and test
 | Second round of improvements up to verified commits | 17:30 – 17:59 | about 29 min |
 | Kubernetes check, screenshots, docs, push and CI | 18:00 – 18:08 | about 8 min |
 | Break | 18:08 – 22:57 | not counted |
-| Final round: review, fixes, regression, docs, push, clean-checkout check | 22:58 – 23:24 | about 26 min |
+| Final round: review, fixes, regression, docs, push, clean-checkout check | 22:58 – 23:28 | about 30 min |
+| CI fix (Maven Central rate limit) and re-verification | 23:28 – 23:45 | about 17 min, including the 7 min Pardhav spent reading the job log |
 | Gap between the first push and the second round (no work) | 17:17 – 17:30 | not counted |
 
-Total of the counted rows: about 1 h 32 min (15:45 – 17:17) + 38 min (17:30 – 18:08) + 26 min (22:58 – 23:24),
-roughly **2 h 36 min** of wall-clock time, plus a few minutes for this commit and CI. The first row includes the
+Total of the counted rows: about 1 h 32 min (15:45 – 17:17) + 38 min (17:30 – 18:08) + 47 min (22:58 – 23:45),
+roughly **2 h 57 min** of wall-clock time, plus waiting for the last CI run. The first row includes the
 disk-full and Docker restart stalls, which weren't timed separately.
 
 Pardhav will check this breakdown against their own records.

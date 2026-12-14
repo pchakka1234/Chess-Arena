@@ -1,14 +1,17 @@
 # syntax=docker/dockerfile:1
 
-# ---- Build stage: compile and package with the Maven Wrapper (no local Maven needed) ----
-FROM eclipse-temurin:21-jdk-alpine AS build
+# ---- Build stage: the official Maven image (pinned Maven and JDK 21) ----
+# The image already contains Maven, so a clean build doesn't download a Maven distribution the way the wrapper does.
+# The wrapper (mvnw) stays for local development. Dependency downloads retry on 429 and 5xx with backoff, because
+# Maven Central rate-limits shared CI runners.
+FROM maven:3.10.2-eclipse-temurin-21-alpine AS build
 WORKDIR /workspace
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q dependency:go-offline
+ENV MAVEN_ARGS="-B -q -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=3000 -Daether.connector.http.retryHandler.serviceUnavailable=429,500,502,503,504"
+COPY pom.xml ./
+RUN --mount=type=cache,target=/root/.m2 mvn dependency:go-offline
 COPY src src
 # Tests run separately (they need Docker for Testcontainers); the image build only packages the app.
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -q package -DskipTests \
+RUN --mount=type=cache,target=/root/.m2 mvn package -DskipTests \
     && cp target/chess-arena-backend-*.jar app.jar
 
 # ---- Runtime stage: JRE only, non-root ----

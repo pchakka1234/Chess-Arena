@@ -28,7 +28,8 @@ docker compose up --build
 ```
 
 Then open **http://localhost:3300**. The first build takes a few minutes because it downloads the Maven and npm
-dependencies. Later starts take seconds.
+dependencies (the backend image builds with the official `maven:3.10.2-eclipse-temurin-21-alpine` image, and
+dependency downloads retry with backoff if Maven Central rate-limits). Later starts take seconds.
 
 To use a different port, or to override the default database password, copy `.env.example` to `.env` and edit it.
 

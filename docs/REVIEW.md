@@ -61,6 +61,9 @@ gap. **Not done** = not built.
   from every game in a file; it now splits games first. A rematch could briefly show the wrong turn text because
   socket updates had no viewer seats; each socket update now carries the player's own view. Board arrows painted over
   the sticky header and the settings menu on narrow screens; the board now has its own stacking context.
+- **CI runs #5 and #6 failed before any test ran:** the backend image downloaded Maven through the wrapper, and
+  Maven Central answered `429 Too Many Requests` on the shared runner. The image now builds with a pinned official
+  Maven image (no Maven download) and retries dependency downloads on 429 and 5xx. The wrapper is kept for local use.
 - **Two of my own test FENs were wrong:** a rook gave an unintended check, and a queen gave check in a "stalemate".
   I fixed the test data; the code under test was correct.
 
