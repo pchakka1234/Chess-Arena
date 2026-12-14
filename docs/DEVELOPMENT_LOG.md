@@ -50,6 +50,12 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 00:10 – 00:25 | Agent reports came in; confirmed issues fixed with regression tests; backend and frontend suites passing. Commit `1af0546` (local) at 00:25:22, when the session's usage limit stopped work | `date`, git |
 | 00:25 – 07:11 | Paused (usage limit, then Pardhav resumed) | not counted |
 | 07:11:27 – 07:18 | Flag retry and focus-mode fixes; `mvnw verify` 101/101; Compose rebuilt, 10/10 e2e; Kubernetes redeployed, 10/10 e2e, scaled back to 0, Compose restarted; agent transcripts exported; `QA_REVIEW.md` and docs; commit | `date` 07:16:59, 07:18 at commit, command output |
+| 07:18 – 07:29 | CI run #10 failed at "Start the stack" (as #9 had); a clean clone started fine locally; commit `81097fb` (07:25:21) makes the failure reason visible as run annotations; CI run #11 passed at 07:29:09 | git, GitHub Actions API |
+| 07:29 – 07:37 | Waiting for Pardhav | not counted |
+| 07:37:22 – 07:43 | Pardhav asked for a king logo; new favicon/logo, Compose rebuilt, 10/10 e2e, commit `1d08267` (07:39:02); CI run #12 passed at 07:42:58 | Pardhav's message, git, GitHub Actions API |
+| 07:43 – 07:48 | Waiting for Pardhav | not counted |
+| 07:48:46 – 08:10 | Pardhav approved publishing the agent transcripts. Stronger redactions (computer name, git author address, home-folder paths, unrelated folder, other projects); full agent transcript and six QA agent transcripts rendered as .md/.pdf; commits `8e911b8` (07:50:54) and `9edb0c2` (07:56:39). CI run #14 failed; its new annotations showed Maven Central refusing downloads in the image build. Commit `14f2e41` (08:06:22) builds through Google's Maven Central mirror in CI only; CI run #15 passed at 08:09:59. Transcripts zip sent at 08:10 | Pardhav's message, git, GitHub Actions API |
+| 08:11:13 – 08:11:48 | This update of the log and README; committed at 08:11:48 | `date` |
 
 Later milestones are listed in git history (`git log --date=iso`).
 
@@ -69,12 +75,14 @@ Only from the records above. Wall-clock time includes waiting on builds and test
 | Transcripts and ChatGPT excerpts, push | 23:43 – 00:09 | about 26 min |
 | Final QA round, first part | 00:10 – 00:25 | about 15 min (the review agents ran in parallel within it) |
 | Pause after the usage limit | 00:25 – 07:11 | not counted |
-| Final QA round, second part (to the docs commit) | 07:11 – 07:18 | about 6 min; CI time is extra |
+| Final QA round, second part (to the docs commit) | 07:11 – 07:18 | about 6 min |
+| CI diagnosis, king logo, publishing the agent transcripts, CI mirror fix | 07:18 – 07:29, 07:37 – 07:43, 07:48 – 08:10 | about 11 + 6 + 22 = 39 min (waits for Pardhav not counted) |
 | Gap between the first push and the second round (no work) | 17:17 – 17:30 | not counted |
 
 Total of the counted rows: about 1 h 32 min (15:45 – 17:17) + 38 min (17:30 – 18:08) + 45 min (22:58 – 23:43),
 roughly **2 h 55 min** of wall-clock time up to 23:43. The transcript work and the final QA round add about
-26 + 15 + 6 min, for roughly **3 h 42 min** in all (end time taken from `date` when this row was committed). The first row includes the
+26 + 15 + 6 min, for roughly **3 h 42 min** up to 07:18. The follow-ups after the QA round add about 39 min, for
+roughly **4 h 21 min** in all up to 08:10. Every end time is from git, `date` or the GitHub Actions API. The first row includes the
 disk-full and Docker restart stalls, which weren't timed separately.
 
 Pardhav will check this breakdown against their own records.

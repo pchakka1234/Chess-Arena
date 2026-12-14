@@ -30,6 +30,8 @@ docker compose up --build
 Then open **http://localhost:3300**. The first build takes a few minutes because it downloads the Maven and npm
 dependencies (the backend image builds with the official `maven:3.10.2-eclipse-temurin-21-alpine` image, and
 dependency downloads retry with backoff if Maven Central rate-limits). Later starts take seconds.
+In CI the backend image is built through Google's mirror of Maven Central (the `MAVEN_MIRROR` build argument),
+because Central rate-limits shared runners; set the same variable locally if your builds hit 429 errors.
 
 To use a different port, or to override the default database password, copy `.env.example` to `.env` and edit it.
 The password is only applied when the database volume is first created: changing it later needs `docker compose down -v`,
@@ -257,7 +259,12 @@ The second schema migration (`V2`) was applied to databases that already held ga
 games) and Kubernetes (17 games), and every game was still readable afterwards. I also checked by hand that data
 survives restarts. After `docker compose down && docker compose up`, all games
 were still there. After deleting every pod in the `chess-arena` namespace, the game count was the same before and
-after. `.github/workflows/ci.yml` runs all three layers on every push. Its first run on GitHub passed all three jobs.
+after. `.github/workflows/ci.yml` runs all three layers on every push. Its first run on GitHub passed all three jobs, and
+so did the latest (run #15, after the final QA round).
+
+A final QA round on Dec 14 used six independent review agents (chess rules, security, UI/UX, analysis,
+infrastructure, code and docs). Their merged findings, what was fixed and what was left are in
+[docs/QA_REVIEW.md](docs/QA_REVIEW.md). The fixes added the regression tests counted above.
 
 ## 6. Project layout
 
@@ -310,7 +317,14 @@ transcripts/  AI transcripts: Claude conversation, full agent transcript, QA age
 | Computer never moves | The engine is a ~1.8 MB WASM file under `/engine/`. Check the browser console for blocked workers or WASM. |
 | Lost access to games | They're tied to this browser's localStorage token. A private window gets a new identity. |
 
-## 9. Licenses and credits
+## 9. Development process
+
+Built with Claude Code, with ChatGPT used to review and plan the later rounds. [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md)
+is the timeline, taken only from git, `date` and the GitHub Actions API: about 4 h 21 min of counted wall-clock time,
+breaks and waits excluded. [transcripts/](transcripts/README.md) holds the conversation, the full agent transcript
+with tool calls, the six QA agents' transcripts and the ChatGPT review excerpts, with redactions marked.
+
+## 10. Licenses and credits
 
 - Chess Arena code: written for this assignment.
 - [Stockfish](https://stockfishchess.org) and [Stockfish.js](https://github.com/nmrugg/stockfish.js) 19.0.2: GPL-3.0.
