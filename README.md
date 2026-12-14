@@ -71,9 +71,11 @@ The backend needs JDK 21. The Maven Wrapper downloads Maven itself.
 - Promotion with a piece picker, including underpromotion.
 - Check, checkmate and stalemate.
 - Dead positions with insufficient material (K vs K, K+minor vs K, and bishops all on one colour).
-- Threefold repetition and the fifty-move rule as draws the player to move can claim.
+- Threefold repetition and the fifty-move rule as draws the player to move can claim once the position is on the
+  board (claiming by announcing the move that would repeat is not supported).
 - Fivefold repetition and the seventy-five-move rule as automatic draws.
-- A flag fall is a draw when the opponent has no possible way to mate.
+- A flag fall is a draw when the opponent has only a bare king, or king and one minor piece against a bare king.
+  Otherwise the flag fall loses, even if a mate would need the other side's help (the FIDE rule).
 
 **Board.**
 
@@ -109,9 +111,13 @@ browser asks the server to check for a flag fall.
 - An evaluation graph for the whole game (click to jump) and move classifications (best, good, inaccuracy,
   mistake, blunder) with a per-player summary and a "next mistake" button.
 - Opening names from the Lichess openings dataset, matched by position so transpositions are recognised.
-- PGN download of the game, and export of the analysis with variations.
+- PGN download of the game exactly as played, export of the analysis with variations, and a separate export of
+  any lines played after the game's last move (as a PGN that starts from the final position).
 - A standalone **analysis board** (`/analysis`): start from any position, paste a FEN, paste or upload a PGN
-  (variations and comments are read), set up a position with the editor, and export PGN.
+  (variations, comments and NAGs are read and written back; for a file with several games you choose one), set up
+  a position with the editor, and export PGN.
+- If Stockfish fails to load or stops responding, the engine panel says so and offers a restart instead of
+  waiting forever.
 - Game history with stats by mode.
 - Unfinished games appear on the home page with a board preview so you can resume them.
 
@@ -144,9 +150,11 @@ creates with a random value.
 ### Why the backend is authoritative
 
 The browser never decides what the position is. It sends a move such as `e7e8q` together with the ply it
-believes the game is at (`expectedPly`). The server then:
+believes the game is at (`expectedPly`) and the game version it last saw (`expectedVersion`, both required). The
+server then:
 
-1. Loads the game in a transaction and checks the caller's token against the seat whose turn it is.
+1. Loads the game in a transaction and checks the caller's token against the game's seats, then against the seat
+   whose turn it is. Anyone without a seat gets `404`, exactly as if the game did not exist.
 2. Checks for a flag fall before accepting the move.
 3. Validates the move against the stored FEN with chesslib. It then computes SAN, the new FEN, the repetition key
    and the end-of-game status itself.
@@ -154,8 +162,9 @@ believes the game is at (`expectedPly`). The server then:
    two simultaneous moves can't both succeed. The loser gets `409 CONCURRENT_UPDATE`.
 5. Only after the commit does it push the new state to WebSocket subscribers.
 
-A stale client gets `409 STALE_STATE`. A retry of a move that already went through gets the current state back,
-so a double click or a network retry is harmless. The frontend shows the move immediately with chess.js, then
+A stale client gets `409 STALE_STATE`. A retry of a move that already went through gets the current state back, but
+only for the player who made that move, so a double click or a network retry is harmless and the retry path can't be
+used to read someone else's game. The frontend shows the move immediately with chess.js, then
 replaces the board with the server's answer. If the server rejects the move, the board reloads from the server.
 
 **Identity.** There are no accounts, which the brief didn't ask for. Each browser makes a random 256-bit token,
@@ -171,12 +180,14 @@ browser.
 | `GET /api/games` · `GET /api/stats` | The caller's games and stats |
 | `GET /api/games/{id}` | Full game state (moves, clocks, seats, status, claimable draws, version). Players only. |
 | `GET /api/games/{id}/legal-moves` | Legal moves in UCI. Players only. |
-| `POST /api/games/{id}/moves` | `{uci, expectedPly, expectedVersion}` |
-| `POST /api/games/{id}/undo` · `/resign` · `/flag` | Take back, resign, check for a flag fall |
+| `POST /api/games/{id}/moves` | `{uci, expectedPly, expectedVersion}` (all required) |
+| `POST /api/games/{id}/undo` | `{expectedPly, expectedVersion}` |
+| `POST /api/games/{id}/resign` · `/flag` | Resign, check for a flag fall |
 | `POST /api/games/{id}/draw/offer` · `/accept` · `/decline` · `/claim` | Draws |
 | `GET /api/games/{id}/pgn` | PGN export. Players only. |
 | `POST /api/games/{id}/rematch` · `/rematch/decline` | Online rematch handshake |
-| `GET /api/rooms/{code}` · `POST /api/rooms/{code}/join` | Find and join an online room |
+| `GET /api/rooms/{code}` | Room summary only: host name, open seat, clock, and the game id if you already hold a seat |
+| `POST /api/rooms/{code}/join` | Join an online room |
 | `WS /ws/games/{id}` | Send `{"type":"hello","token"}`; only a player of the game then receives `game` and `presence` messages |
 
 Errors share one shape, `{status, code, message}`, with these statuses:
@@ -223,9 +234,9 @@ the last rows and restores the FEN and clocks from the row before.
 | --- | --- | --- |
 | `backend`: `ChessRulesTest` (53) | Each rule: castling legality, pins, en passant (including when it would expose the king), every promotion, SAN disambiguation and suffixes, each draw and end condition, FEN validation | pass |
 | `backend`: `PerftTest` (5) | Move-generation node counts for 5 standard perft positions (e.g. Kiwipete depth 3 = 97,862) | pass |
-| `backend`: `GameApiIntegrationTest` (32) | Real PostgreSQL via Testcontainers: create/persist/reload, validation and error codes, 6 concurrent moves → exactly 1 succeeds, optimistic locking, idempotent retry, undo, an undo-then-replay detected by version, draws, threefold from stored history, computer games, clocks with an injected clock (charging, increment, flag fall, timeout vs insufficient material), rooms (join, full, permissions), privacy (a stranger gets 404, no token gets 401), online rematch, PGN, stats | pass |
-| `frontend`: Vitest (55) | Analysis tree (variations, reuse of existing moves, deletion, promotion, navigation, RAV export), PGN import (nested variations, comments, NAGs, FEN header, size limits), move classification and win chances, opening lookup with transpositions, latest-only engine scheduling with a fake worker, captured pieces from history, settings validation, move-tree component, move preview, clocks | pass |
-| `frontend`: Playwright (11) | Against the running stack: Scholar's-mate game with refresh and keyboard review, click and drag moves, underpromotion picker, undo, draw agreement, Stockfish reply, **two separate browsers** in an online room (sync, colour permissions, reconnect, invalid code, full room, resignation, rematch with colours swapped, stranger refused), post-game variations that send **no** write requests and leave the saved game unchanged, the analysis board (FEN validation, PGN with variations, opening names), phone viewport without horizontal scroll | pass on Compose (`:3300`) and Kubernetes (`:30300`) |
+| `backend`: `GameApiIntegrationTest` (37) | Real PostgreSQL via Testcontainers: create/persist/reload, validation and error codes, 6 concurrent moves → exactly 1 succeeds, optimistic locking, idempotent retry, undo, an undo-then-replay detected by version, draws, threefold from stored history, computer games, clocks with an injected clock (charging, increment, flag fall, timeout vs insufficient material), rooms (join, full, permissions), privacy and authorization (a stranger gets 404 on every read and write including move retries, an opponent can't use the retry path, the room code reveals only a summary, versions are required), online rematch, PGN, stats | pass |
+| `frontend`: Vitest (61) | Analysis tree (variations, reuse of existing moves, deletion, promotion, navigation, RAV export), PGN import and export (nested variations, comments and NAGs kept through three round trips, multiple games, Black-to-move starts, promotions, FEN header, size limits, continuation export), move classification and win chances, opening lookup with transpositions, latest-only engine scheduling and load/stall timeouts with a fake worker, captured pieces from history, settings validation, move-tree component, move preview, clocks | pass |
+| `frontend`: Playwright (10, plus 1 screenshot script that is skipped unless `OUT` is set) | Against the running stack: Scholar's-mate game with refresh and keyboard review, click and drag moves, underpromotion picker, undo, draw agreement, Stockfish reply, **two separate browsers** in an online room (sync, colour permissions, reconnect, invalid code, full room, resignation, rematch with colours swapped, stranger refused), post-game variations that send **no** write requests and leave the saved game unchanged, the analysis board (FEN validation, PGN with variations, opening names), phone viewport without horizontal scroll | pass on Compose (`:3300`) and Kubernetes (`:30300`) |
 
 ```bash
 cd backend && ./mvnw test                     # needs Docker for Testcontainers
@@ -267,8 +278,13 @@ transcripts/  How the AI development sessions are exported and redacted
   laptop, but classifications are less reliable than a deep server-side review. Results are cached per position
   for the tab's session.
 - **Analysis is not saved to the server.** Variations live in the tab (the analysis board also keeps a copy in
-  session storage). Export PGN to keep them. In a finished game, analysis after the last game move is not part of
-  the exported PGN.
+  session storage). Export PGN to keep them. Lines played after a finished game's last move are exported in their
+  own file rather than inside the game.
+- **Analysis ignores repetition history.** The engine and the move tree judge each position on its own, so a
+  threefold repetition inside a variation isn't flagged as a draw (checkmate, stalemate and insufficient material
+  are).
+- **Dead positions are detected from material only.** Locked pawn structures where no mate is possible are not
+  recognised as dead.
 - **The position editor is simple.** Click to place or remove pieces; there's no drag from the palette and no
   en-passant field (it is always cleared).
 - **No spectators**, no chat, and no time-odds handicaps.

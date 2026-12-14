@@ -37,14 +37,16 @@ code without adding any capability here.
 
 Two layers protect each game:
 
-1. **`expectedPly`.** The client says which position it thinks it's moving from. A mismatch is `409 STALE_STATE`,
-   which catches a stale tab or a delayed request before any rules run.
+1. **`expectedPly` and `expectedVersion`.** The client says which position it thinks it's moving from, and the
+   version of the game it last saw. Both are required. A mismatch is `409 STALE_STATE`, which catches a stale tab or a
+   delayed request before any rules run, including a request from before an undo and a different move.
 2. **`@Version` on `games` and `UNIQUE (game_id, ply)` on `moves`.** If two requests pass check 1 at the same moment,
    only one commit can win. The integration test fires six identical moves concurrently and asserts that exactly one
    is stored.
 
 A retry of a move that already succeeded (same UCI, one ply behind) returns the current state instead of an error.
-That makes double clicks and network retries idempotent.
+That makes double clicks and network retries idempotent. The caller's seat is checked first, and only the player
+who made that move gets this answer, so the shortcut can't be used to read or confirm someone else's game.
 
 ## Identity without accounts
 
@@ -99,8 +101,14 @@ duplicate. Analysis is capped at 5,000 nodes so a runaway import can't freeze th
 
 The standalone board uses the same tree unlocked, so a move at the end of the main line extends it. PGN import
 reads nested variations (RAV), comments, NAGs and a `FEN` header, rejects input over 200,000 characters, and
-validates FENs with chess.js before anything reaches the engine. Export writes the tree back as PGN with
-variations.
+validates FENs with chess.js before anything reaches the engine. A tokenizer splits the text into games first, so
+headers always belong to the game whose moves are imported, and the user picks a game when there are several.
+Comments and NAGs are stored on the nodes and written back, and the tests check that exporting, importing and
+exporting again three times gives identical text. Export writes the tree back as PGN with variations.
+
+Lines played after a finished game's final move are not alternatives to any game move, so RAV has no honest place
+for them in the game's PGN. They are exported as a separate PGN that starts from the final position (`SetUp`/`FEN`).
+The regular Download PGN comes from the server and only ever contains the game as played.
 
 ## Engine scheduling: only the latest position matters
 
@@ -108,6 +116,11 @@ Stepping quickly through a game used to queue a search for every position. The e
 running and one waiting search. A new request replaces the waiting one (which resolves to `null` without being
 sent) and sends `stop` to the running one. Output from a cancelled search is ignored, and lines from a shallower
 depth are dropped when a deeper one arrives, so the panel never mixes depths. This is tested with a fake worker.
+
+Each engine has a watchdog. If the worker doesn't finish loading within 20 seconds, or a running search prints
+nothing for 15 seconds (Stockfish normally prints `info` lines continuously), the worker is terminated, waiting
+requests resolve to nothing, and the panel shows an error with a Restart button that creates a fresh worker. Workers
+are terminated when the page that uses them unmounts.
 
 The game review (eval graph and move quality) uses a **second** worker at depth 12, so it doesn't compete with the
 interactive analysis. Each position's result is cached in memory and in session storage by FEN.
@@ -130,10 +143,17 @@ on the current path wins, so a line that leaves the book keeps its last opening 
 
 ## Privacy of games
 
-Before this change, anyone with a game id could read the game and its PGN. Game ids are random UUIDs, but they
+Before the second round, anyone with a game id could read the game and its PGN. Game ids are random UUIDs, but they
 appear in URLs that get shared. Now reading a game, its legal moves, its PGN or its clock requires the player token
 of one of its seats; other callers get 404, so they can't even confirm the game exists. The WebSocket sends nothing
-until `hello` proves a seat. Joining an online room still works by room code, which is the intended way in.
+until `hello` proves a seat, and a missing game and someone else's game are refused the same way. Each player's
+socket updates carry their own seats.
+
+A review in the final round found two more gaps, both now closed and tested: the move-retry shortcut answered before
+checking the caller's seat, and `GET /rooms/{code}` returned the full game to anyone with the code. The room lookup
+now returns a `RoomView` with only what a joiner needs (host name, open seat, clock), plus the game id for a caller
+who already holds a seat. Every write endpoint was checked with a stranger's token in an integration test; each is
+refused (404 or 403) and the game's version is unchanged afterwards.
 
 ## Stale requests: ply plus version
 

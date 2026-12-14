@@ -12,6 +12,14 @@ are exported from those real sessions. They aren't rewritten or reconstructed.
    file in this folder.
 3. Run the redaction check below before committing anything.
 
+`scripts/export-transcript.py` turns a Claude Code session file into Markdown and redacts GitHub tokens, private
+keys, Gmail addresses and database password values, marking each one. It shortens very long tool output and leaves
+images out, and says so where it does. Check its output by hand before publishing:
+
+```bash
+python3 scripts/export-transcript.py ~/.claude/projects/<project-folder>/<session-id>.jsonl transcripts/claude-code-session.md
+```
+
 ## Redaction policy
 
 Remove only secrets and unrelated personal content. Mark every removal in place so the record stays honest:

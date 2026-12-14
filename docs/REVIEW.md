@@ -16,8 +16,8 @@ gap. **Not done** = not built.
 | Local | Names, colours, flip, new game, resign, draw offer/accept, undo | Done | e2e + integration tests |
 | Computer | Stockfish levels, colour choice, Web Worker, no stale or extra moves, server validates | Done | 8 levels via Skill Level, depth and time; ply guard; `computer-game.spec.ts` |
 | Online | Room code and link, seat permissions, reconnect, invalid room, full room | Done | `online-game.spec.ts` with two separate browser contexts |
-| Backend | Layered design, transactions, optimistic locking, status codes, clear errors | Done | `GameApiIntegrationTest` (32 tests, real Postgres) |
-| Backend | Games private to their players; stale requests detected by ply and version; online rematch | Done | `Privacy`, `Rematch` and undo-then-replay tests |
+| Backend | Layered design, transactions, optimistic locking, status codes, clear errors | Done | `GameApiIntegrationTest` (37 tests, real Postgres) |
+| Backend | Games private to their players (including move retries and room lookups); ply and version both required; online rematch | Done | `Privacy` tests try every endpoint with a stranger's token; undo-then-replay and missing-version tests; `Rematch` tests |
 | Backend | WebSocket updates only after commit | Done | `@TransactionalEventListener(AFTER_COMMIT)` |
 | Database | games and moves with FEN/SAN/UCI, Flyway, history for repetition, resume and replay | Done | `V1__create_games_and_moves.sql`, `V2__version_and_rematch.sql` (applied to databases with existing games) |
 | Database | Persistent volumes | Done | Data survived `compose down`/`up` and deleting every k8s pod |
@@ -27,10 +27,12 @@ gap. **Not done** = not built.
 | Analysis | Clickable engine lines, 1/3/5 lines, depth presets, only the latest search runs | Done | `stockfish.test.ts` scheduling tests |
 | Analysis | Evaluation graph and move classification | Done | `review.test.ts`; review runs at depth 12 in the browser (see limitations) |
 | Analysis | Standalone board: FEN/PGN import and upload, PGN export with variations, openings, position editor | Done | `pgn` and `openings` tests, `analysis.spec.ts` |
+| Analysis | PGN edge cases: multiple games, comments and NAGs kept, continuation export, Black to move, promotions | Done | Round-trip tests in `tree.test.ts` |
+| Analysis | Engine timeouts, error and restart | Done | Fake-worker timeout tests in `stockfish.test.ts` |
 | UI | Own identity (redesigned), responsive phone layout, accessible | Partial | Phone layout tested at Pixel 7 and iPhone 13 sizes; reduced motion respected. The board and dialogs use labels, native `<dialog>` and keyboard review. No formal screen-reader audit |
 | Docker | One command, multi-stage builds, health checks, volume, no port conflicts, `.env.example` | Done | Port 3300; Postgres not published to the host |
-| Kubernetes | Namespace, StatefulSet, PVC, Secret, ConfigMap, probes, limits, deploy script, verified | Done | 10/10 Playwright tests (plus the skipped screenshot script) passed against NodePort 30300 |
-| Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 90 backend + 55 frontend unit + 10 e2e tests |
+| Kubernetes | Namespace, StatefulSet, PVC, Secret, ConfigMap, probes, limits, deploy script, verified | Done | 10 Playwright tests passed against NodePort 30300 (the screenshot script is skipped) |
+| Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 95 backend + 61 frontend unit + 10 e2e tests (1 screenshot script skipped) |
 | CI | GitHub Actions | Done | First run on GitHub passed all three jobs: backend, frontend, and Compose + Playwright (run 49170436405) |
 | Docs | README, architecture, DB design, screenshots, limitations, troubleshooting, licenses, decisions | Done | `README.md`, `docs/DECISIONS.md` |
 | Process | Time log from real records, transcripts | Partial | `DEVELOPMENT_LOG.md` uses git and `date` only. Transcript export is a manual step for Pardhav (`transcripts/README.md`) |
@@ -54,6 +56,11 @@ gap. **Not done** = not built.
   now need a seat. An undo followed by a different move at the same ply wasn't detected as stale; `expectedVersion`
   fixes it. Two of my own unit tests had wrong expected values (a material count and win-chance thresholds); the
   code was right.
+- **Final round:** the move-retry path returned the game before checking the caller's seat, and the room lookup
+  returned the whole game; both fixed with tests. `expectedVersion` became required. The PGN importer took headers
+  from every game in a file; it now splits games first. A rematch could briefly show the wrong turn text because
+  socket updates had no viewer seats; each socket update now carries the player's own view. Board arrows painted over
+  the sticky header and the settings menu on narrow screens; the board now has its own stacking context.
 - **Two of my own test FENs were wrong:** a rook gave an unintended check, and a queen gave check in a "stalemate".
   I fixed the test data; the code under test was correct.
 
