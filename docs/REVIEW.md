@@ -35,7 +35,7 @@ gap. **Not done** = not built.
 | Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 101 backend + 65 frontend unit + 10 e2e tests; final QA round in `QA_REVIEW.md` (1 screenshot script skipped) |
 | CI | GitHub Actions | Done | First run on GitHub passed all three jobs: backend, frontend, and Compose + Playwright (run 49170436405) |
 | Docs | README, architecture, DB design, screenshots, limitations, troubleshooting, licenses, decisions | Done | `README.md`, `docs/DECISIONS.md` |
-| Process | Time log from real records, transcripts | Done | `DEVELOPMENT_LOG.md` uses git and `date` only. `transcripts/` holds the Claude conversation and ChatGPT review excerpts; the full agent transcript with tool output is available on request |
+| Process | Time log from real records, transcripts | Done | `DEVELOPMENT_LOG.md` uses git and `date` only. `transcripts/` holds the Claude conversation, the full agent transcript with tool output, the six QA agents' transcripts and the ChatGPT review excerpts |
 
 ## Problems found by testing, and what fixed them
 

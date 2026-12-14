@@ -267,7 +267,7 @@ frontend/   React app (pages/, components/, analysis/, hooks/, engine/, lib/, ap
 k8s/        Namespace, ConfigMap, PostgreSQL StatefulSet, backend and frontend Deployments and Services
 scripts/    k8s-deploy.sh, k8s-teardown.sh, export-transcript.py
 docs/       DECISIONS.md (trade-offs), DEVELOPMENT_LOG.md (timeline), REVIEW.md, QA_REVIEW.md (final QA round), screenshots/
-transcripts/  AI transcripts: Claude conversation (prompts and replies), ChatGPT review excerpts
+transcripts/  AI transcripts: Claude conversation, full agent transcript, QA agent transcripts, ChatGPT review excerpts
 ```
 
 ## 7. Limitations and next steps

@@ -4,8 +4,7 @@ Six independent review agents examined the finished app on 14 December, starting
 to change the source: they read the code, ran the test suites and drove the running stack in headless browsers. The
 areas were chess rules, security and backend, UI/UX, analysis and review, infrastructure, and code quality and
 documentation. Their findings were merged and deduplicated below. Each confirmed bug was fixed in order of severity,
-with a regression test where one is practical. The agents' full transcripts are kept outside the repository; see
-`transcripts/README.md`.
+with a regression test where one is practical. The agents' full transcripts are in `transcripts/qa-agents/`.
 
 ## Confirmed bugs (fixed)
 
