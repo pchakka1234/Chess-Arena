@@ -22,7 +22,10 @@ services:
     restart: unless-stopped
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        MAVEN_MIRROR: ${MAVEN_MIRROR:-}
     environment:
       DATABASE_URL: jdbc:postgresql://postgres:5432/chess_arena
       DATABASE_USERNAME: ${POSTGRES_USER:-chess_arena}
