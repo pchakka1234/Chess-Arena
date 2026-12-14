@@ -1077,7 +1077,9 @@ button {
 }
 
 .game-page.focus .game-layout {
-  grid-template-columns: min(calc(100dvh - 150px), 960px, calc(100vw - 470px)) minmax(320px, 400px);
+  /* Focus mode gives the board the room the side panel would take: the panel drops below the board. */
+  grid-template-columns: min(calc(100dvh - 150px), 960px, calc(100vw - 48px));
+  justify-content: center;
 }
 
 .board-column {

@@ -5,9 +5,13 @@ import type { GameView } from '../api/types';
  * Displays the server's clock, counting down the running side locally between updates. The server stays the
  * authority: when a displayed clock reaches zero we ask it to check for a flag fall instead of deciding ourselves.
  */
+const FLAG_RETRY_MS = 3000;
+
 export function useClock(game: GameView | null, receivedAt: number, onFlag: () => void) {
   const [now, setNow] = useState(() => Date.now());
-  const flaggedForPly = useRef<number | null>(null);
+  // When the flag was last reported for a ply. If the game is still active a few seconds later (a lost request or a
+  // server error), it is reported again.
+  const flagged = useRef<{ ply: number; at: number } | null>(null);
   const clock = game?.clock ?? null;
   const running = game?.status === 'ACTIVE' ? (clock?.running ?? null) : null;
 
@@ -24,10 +28,11 @@ export function useClock(game: GameView | null, receivedAt: number, onFlag: () =
 
   useEffect(() => {
     if (!expired || !game) return;
-    if (flaggedForPly.current === game.ply) return;
-    flaggedForPly.current = game.ply;
+    const last = flagged.current;
+    if (last && last.ply === game.ply && now - last.at < FLAG_RETRY_MS) return;
+    flagged.current = { ply: game.ply, at: now };
     onFlag();
-  }, [expired, game, onFlag]);
+  }, [expired, game, onFlag, now]);
 
   return { whiteMs: Math.max(0, whiteMs), blackMs: Math.max(0, blackMs), running };
 }

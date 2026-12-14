@@ -6,6 +6,8 @@ are exported from those real sessions. They aren't rewritten or reconstructed.
 | File | What it is |
 | --- | --- |
 | `claude-conversation.md` / `.pdf` | Every prompt Pardhav sent and Claude's reply to it, verbatim and in order, with timestamps (EST), from the start of the project to 23:59 EST on Dec 13, 2026. Tool calls and command output are not included; the full agent transcript with them is available on request. |
+
+The six agents of the final QA round (see `docs/QA_REVIEW.md`) also have full transcripts, with their tool calls and output. They are kept with the full agent transcript outside the repository, because tool output includes local paths, and are available on request.
 | `chatgpt-review-excerpts.md` / `.pdf` | Excerpts from Pardhav's ChatGPT review conversations that produced the second- and final-round prompts. As its own header says, it is not a full chat and has no timestamps. |
 
 Redactions are marked in place as `[REDACTED: …]`: a GitHub personal access token (since revoked) and a personal

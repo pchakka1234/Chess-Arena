@@ -16,7 +16,7 @@ gap. **Not done** = not built.
 | Local | Names, colours, flip, new game, resign, draw offer/accept, undo | Done | e2e + integration tests |
 | Computer | Stockfish levels, colour choice, Web Worker, no stale or extra moves, server validates | Done | 8 levels via Skill Level, depth and time; ply guard; `computer-game.spec.ts` |
 | Online | Room code and link, seat permissions, reconnect, invalid room, full room | Done | `online-game.spec.ts` with two separate browser contexts |
-| Backend | Layered design, transactions, optimistic locking, status codes, clear errors | Done | `GameApiIntegrationTest` (37 tests, real Postgres) |
+| Backend | Layered design, transactions, optimistic locking, status codes, clear errors | Done | `GameApiIntegrationTest` (43 tests, real Postgres) |
 | Backend | Games private to their players (including move retries and room lookups); ply and version both required; online rematch | Done | `Privacy` tests try every endpoint with a stranger's token; undo-then-replay and missing-version tests; `Rematch` tests |
 | Backend | WebSocket updates only after commit | Done | `@TransactionalEventListener(AFTER_COMMIT)` |
 | Database | games and moves with FEN/SAN/UCI, Flyway, history for repetition, resume and replay | Done | `V1__create_games_and_moves.sql`, `V2__version_and_rematch.sql` (applied to databases with existing games) |
@@ -32,7 +32,7 @@ gap. **Not done** = not built.
 | UI | Own identity (redesigned), responsive phone layout, accessible | Partial | Phone layout tested at Pixel 7 and iPhone 13 sizes; reduced motion respected. The board and dialogs use labels, native `<dialog>` and keyboard review. No formal screen-reader audit |
 | Docker | One command, multi-stage builds, health checks, volume, no port conflicts, `.env.example` | Done | Port 3300; Postgres not published to the host |
 | Kubernetes | Namespace, StatefulSet, PVC, Secret, ConfigMap, probes, limits, deploy script, verified | Done | 10 Playwright tests passed against NodePort 30300 (the screenshot script is skipped) |
-| Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 95 backend + 61 frontend unit + 10 e2e tests (1 screenshot script skipped) |
+| Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 101 backend + 65 frontend unit + 10 e2e tests; final QA round in `QA_REVIEW.md` (1 screenshot script skipped) |
 | CI | GitHub Actions | Done | First run on GitHub passed all three jobs: backend, frontend, and Compose + Playwright (run 49170436405) |
 | Docs | README, architecture, DB design, screenshots, limitations, troubleshooting, licenses, decisions | Done | `README.md`, `docs/DECISIONS.md` |
 | Process | Time log from real records, transcripts | Done | `DEVELOPMENT_LOG.md` uses git and `date` only. `transcripts/` holds the Claude conversation and ChatGPT review excerpts; the full agent transcript with tool output is available on request |

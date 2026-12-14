@@ -45,6 +45,12 @@ printed with `date -u` during the session. Local time is UTC−5. Anything I can
 | 23:39 – 23:42:43 | CI run #7 on `b215ffc`: all three jobs passed, including Docker Compose + Playwright | GitHub Actions API |
 | 23:43 | This correction: the two rows above first had end times written before they happened (23:41 and 23:45); they are replaced by the recorded ones | `date` 23:43:18 |
 
+| 23:43 – 00:09 | Transcript exports and ChatGPT excerpts; commit `13b055d` pushed at 00:09:45 | git |
+| 00:10:33 | Final QA round requested; six review agents started (read-only on the source) | `date` |
+| 00:10 – 00:25 | Agent reports came in; confirmed issues fixed with regression tests; backend and frontend suites passing. Commit `1af0546` (local) at 00:25:22, when the session's usage limit stopped work | `date`, git |
+| 00:25 – 07:11 | Paused (usage limit, then Pardhav resumed) | not counted |
+| 07:11:27 – 07:18 | Flag retry and focus-mode fixes; `mvnw verify` 101/101; Compose rebuilt, 10/10 e2e; Kubernetes redeployed, 10/10 e2e, scaled back to 0, Compose restarted; agent transcripts exported; `QA_REVIEW.md` and docs; commit | `date` 07:16:59, 07:18 at commit, command output |
+
 Later milestones are listed in git history (`git log --date=iso`).
 
 ## Time breakdown
@@ -60,10 +66,15 @@ Only from the records above. Wall-clock time includes waiting on builds and test
 | Break | 18:08 – 22:57 | not counted |
 | Final round: review, fixes, regression, docs, push, clean-checkout check | 22:58 – 23:28 | about 30 min |
 | CI fix (Maven Central rate limit) and re-verification | 23:28 – 23:43 | about 15 min, including the 7 min Pardhav spent reading the job log |
+| Transcripts and ChatGPT excerpts, push | 23:43 – 00:09 | about 26 min |
+| Final QA round, first part | 00:10 – 00:25 | about 15 min (the review agents ran in parallel within it) |
+| Pause after the usage limit | 00:25 – 07:11 | not counted |
+| Final QA round, second part (to the docs commit) | 07:11 – 07:18 | about 6 min; CI time is extra |
 | Gap between the first push and the second round (no work) | 17:17 – 17:30 | not counted |
 
 Total of the counted rows: about 1 h 32 min (15:45 – 17:17) + 38 min (17:30 – 18:08) + 45 min (22:58 – 23:43),
-roughly **2 h 55 min** of wall-clock time. The first row includes the
+roughly **2 h 55 min** of wall-clock time up to 23:43. The transcript work and the final QA round add about
+26 + 15 + 6 min, for roughly **3 h 42 min** in all (end time taken from `date` when this row was committed). The first row includes the
 disk-full and Docker restart stalls, which weren't timed separately.
 
 Pardhav will check this breakdown against their own records.
