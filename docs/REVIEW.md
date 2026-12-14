@@ -35,7 +35,7 @@ gap. **Not done** = not built.
 | Testing | Unit, integration (Testcontainers), concurrency, frontend, e2e, persistence, multi-browser, screen sizes | Done | 95 backend + 61 frontend unit + 10 e2e tests (1 screenshot script skipped) |
 | CI | GitHub Actions | Done | First run on GitHub passed all three jobs: backend, frontend, and Compose + Playwright (run 49170436405) |
 | Docs | README, architecture, DB design, screenshots, limitations, troubleshooting, licenses, decisions | Done | `README.md`, `docs/DECISIONS.md` |
-| Process | Time log from real records, transcripts | Partial | `DEVELOPMENT_LOG.md` uses git and `date` only. Transcript export is a manual step for Pardhav (`transcripts/README.md`) |
+| Process | Time log from real records, transcripts | Done | `DEVELOPMENT_LOG.md` uses git and `date` only. `transcripts/` holds the Claude conversation and ChatGPT review excerpts; the full agent transcript with tool output is available on request |
 
 ## Problems found by testing, and what fixed them
 

@@ -3,6 +3,15 @@
 The full Chess Arena build was done with Claude (Claude Code) in a project thread. The transcripts in this folder
 are exported from those real sessions. They aren't rewritten or reconstructed.
 
+| File | What it is |
+| --- | --- |
+| `claude-conversation.md` / `.pdf` | Every prompt Pardhav sent and Claude's reply to it, verbatim and in order, with timestamps (EST), from the start of the project to 23:59 EST on Dec 13, 2026. Tool calls and command output are not included; the full agent transcript with them is available on request. |
+| `chatgpt-review-excerpts.md` / `.pdf` | Excerpts from Pardhav's ChatGPT review conversations that produced the second- and final-round prompts. As its own header says, it is not a full chat and has no timestamps. |
+
+Redactions are marked in place as `[REDACTED: …]`: a GitHub personal access token (since revoked) and a personal
+note about a conversation with the recruiter. File attachments are listed as `[Attached: …]`; the attached
+assignment screenshots are not included.
+
 ## How to export
 
 1. **Claude Code sessions (desktop app or CLI).** Each session is stored locally as a JSONL file under

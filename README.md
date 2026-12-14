@@ -260,7 +260,7 @@ frontend/   React app (pages/, components/, analysis/, hooks/, engine/, lib/, ap
 k8s/        Namespace, ConfigMap, PostgreSQL StatefulSet, backend and frontend Deployments and Services
 scripts/    k8s-deploy.sh, k8s-teardown.sh
 docs/       DECISIONS.md (trade-offs), DEVELOPMENT_LOG.md (timeline), screenshots/
-transcripts/  How the AI development sessions are exported and redacted
+transcripts/  AI transcripts: Claude conversation (prompts and replies), ChatGPT review excerpts
 ```
 
 ## 7. Limitations and next steps
