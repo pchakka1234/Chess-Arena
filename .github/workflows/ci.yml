@@ -57,10 +57,13 @@ jobs:
         # Retried because base-image pulls from Docker Hub occasionally fail on shared runners.
         run: |
           for attempt in 1 2 3; do
-            if docker compose up --build -d --wait --wait-timeout 300; then exit 0; fi
+            if docker compose up --build -d --wait --wait-timeout 300 2>&1 | tee up.log; test "${PIPESTATUS[0]}" -eq 0; then exit 0; fi
             echo "::warning::docker compose up failed (attempt $attempt)"
             docker compose ps -a
-            docker compose logs --tail 50 || true
+            docker compose logs --tail 50 2>&1 | tee stack.log || true
+            # Annotations are visible without admin access to the job log, so the cause shows on the run page.
+            echo "::error title=compose up output (attempt $attempt)::$(tail -n 25 up.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=container logs (attempt $attempt)::$(tail -n 25 stack.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
             sleep 15
           done
           exit 1
