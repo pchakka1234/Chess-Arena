@@ -72,7 +72,7 @@ export function EvalGraph({ evals, reviews, current, onSelect, done, total, fail
           <i style={{ width: `${(done / total) * 100}%` }} />
         </div>
       )}
-      {failed && <p className="muted small">The game review needs Stockfish, which could not start in this browser.</p>}
+      {failed && <p className="muted small">The game review stopped because Stockfish did not respond. Reopen the game to try again.</p>}
     </div>
   );
 }

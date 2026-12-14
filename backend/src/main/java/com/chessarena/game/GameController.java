@@ -8,6 +8,7 @@ import com.chessarena.game.dto.GameSummary;
 import com.chessarena.game.dto.GameView;
 import com.chessarena.game.dto.JoinRoomRequest;
 import com.chessarena.game.dto.MoveRequest;
+import com.chessarena.game.dto.RoomView;
 import com.chessarena.player.PlayerTokens;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -154,9 +155,9 @@ public class GameController {
     }
 
     @GetMapping("/rooms/{code}")
-    public GameView room(@PathVariable @Pattern(regexp = "[A-Za-z0-9]{4,12}") String code,
+    public RoomView room(@PathVariable @Pattern(regexp = "[A-Za-z0-9]{4,12}") String code,
                          @RequestHeader(value = PlayerTokens.HEADER, required = false) String token) {
-        return views.view(service.findRoom(code), PlayerTokens.hashOrNull(token));
+        return views.room(service.findRoom(code), PlayerTokens.hashOrNull(token));
     }
 
     @PostMapping("/rooms/{code}/join")

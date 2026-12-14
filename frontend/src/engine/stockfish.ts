@@ -38,6 +38,15 @@ export interface SearchHandle<T> {
 
 const ENGINE_URL = '/engine/stockfish-19-lite-single.js';
 
+export interface EngineTimeouts {
+  /** Longest wait for the worker to load and answer `uci` / `isready`. */
+  initMs: number;
+  /** Longest silence while a search is running. Stockfish prints `info` lines continuously, so silence means stuck. */
+  stallMs: number;
+}
+
+const DEFAULT_TIMEOUTS: EngineTimeouts = { initMs: 20_000, stallMs: 15_000 };
+
 /**
  * UCI wrapper around Stockfish running in a Web Worker, so searches never block the UI thread.
  *
@@ -57,16 +66,41 @@ export class StockfishEngine {
   onStatus?: (status: EngineStatus) => void;
   /** Number of `go` commands sent; used by tests and handy when debugging. */
   searchesStarted = 0;
+  /** Why the engine failed, for the error message. */
+  failure: 'crashed' | 'timeout' | null = null;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+  private readonly timeouts: EngineTimeouts;
 
-  constructor(createWorker: () => WorkerLike = () => new Worker(ENGINE_URL) as unknown as WorkerLike) {
+  constructor(
+    createWorker: () => WorkerLike = () => new Worker(ENGINE_URL) as unknown as WorkerLike,
+    timeouts: Partial<EngineTimeouts> = {},
+  ) {
+    this.timeouts = { ...DEFAULT_TIMEOUTS, ...timeouts };
     this.worker = createWorker();
     this.worker.onmessage = (event: MessageEvent) => {
       const line = typeof event.data === 'string' ? event.data : String(event.data);
+      if (this.running) this.arm(this.timeouts.stallMs); // any output while searching proves the worker is alive
       this.listeners.forEach((l) => l(line));
     };
-    this.worker.onerror = () => this.fail();
-    this.ready = this.handshake().then(() => this.setStatus('ready'));
+    this.worker.onerror = () => this.fail('crashed');
+    this.arm(this.timeouts.initMs);
+    this.ready = this.handshake().then(() => {
+      this.disarm();
+      this.setStatus('ready');
+    });
     this.ready.catch(() => undefined);
+  }
+
+  /** Fails the engine if nothing arrives in time. Re-armed by output while a search runs. */
+  private arm(ms: number) {
+    this.disarm();
+    if (this.disposed || this.status === 'error') return;
+    this.watchdog = setTimeout(() => this.fail('timeout'), ms);
+  }
+
+  private disarm() {
+    if (this.watchdog) clearTimeout(this.watchdog);
+    this.watchdog = null;
   }
 
   private setStatus(status: EngineStatus) {
@@ -75,7 +109,17 @@ export class StockfishEngine {
     this.onStatus?.(status);
   }
 
-  private fail() {
+  private fail(reason: 'crashed' | 'timeout' = 'crashed') {
+    if (this.status === 'error') return;
+    this.disarm();
+    this.failure = reason;
+    // A stuck worker may hold a CPU core; stop it. A new engine is created on restart.
+    this.disposed = true;
+    try {
+      this.worker.terminate();
+    } catch {
+      /* already gone */
+    }
     this.setStatus('error');
     for (const job of [this.running, this.waiting]) {
       if (job) {
@@ -155,6 +199,7 @@ export class StockfishEngine {
           if (!job.cancelled && line.startsWith('info')) job.onInfo?.(line);
         };
         this.listeners.add(listener);
+        this.arm(this.timeouts.stallMs);
         for (const c of job.commands) {
           if (c.startsWith('go')) this.searchesStarted++;
           this.send(c);
@@ -162,11 +207,12 @@ export class StockfishEngine {
         const line = await done;
         this.listeners.delete(listener);
         this.running = null;
+        this.disarm();
         const move = line.split(' ')[1];
         job.resolve(job.cancelled || !move || move === '(none)' ? null : move);
       }
     } catch {
-      this.fail();
+      this.fail('crashed');
     } finally {
       this.pumping = false;
     }
@@ -220,6 +266,7 @@ export class StockfishEngine {
   }
 
   terminate() {
+    this.disarm();
     this.disposed = true;
     for (const job of [this.running, this.waiting]) job?.resolve(null);
     this.listeners.clear();

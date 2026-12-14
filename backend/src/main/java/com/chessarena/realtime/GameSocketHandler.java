@@ -43,6 +43,7 @@ public class GameSocketHandler extends TextWebSocketHandler {
     private static final int MAX_MESSAGE_LENGTH = 1024;
     private static final String GAME_ID = "gameId";
     private static final String SEATS = "seats";
+    private static final String PLAYER = "playerHash";
 
     private final GameService service;
     private final GameViews views;
@@ -63,13 +64,8 @@ public class GameSocketHandler extends TextWebSocketHandler {
             rawSession.close(CloseStatus.BAD_DATA.withReason("Unknown game"));
             return;
         }
-        Game game;
-        try {
-            game = service.get(gameId);
-        } catch (ApiException e) {
-            rawSession.close(CloseStatus.BAD_DATA.withReason("Unknown game"));
-            return;
-        }
+        // Existence is not checked here: a missing game and someone else's game must look the same, so both are refused
+        // at "hello".
         rawSession.getAttributes().put(GAME_ID, gameId);
         rawSession.getAttributes().put(SEATS, EnumSet.noneOf(PieceColor.class));
         sessionsByGame.computeIfAbsent(gameId, id -> ConcurrentHashMap.newKeySet()).add(session);
@@ -103,8 +99,13 @@ public class GameSocketHandler extends TextWebSocketHandler {
                 send(session, Map.of("type", "error", "code", "INVALID_PLAYER_TOKEN"));
                 return;
             }
-            Game game = service.get(gameId);
-            Set<PieceColor> seats = service.seatsOf(game, hash);
+            Game game;
+            try {
+                game = service.getForPlayer(gameId, hash);
+            } catch (ApiException e) {
+                game = null;
+            }
+            Set<PieceColor> seats = game == null ? Set.of() : service.seatsOf(game, hash);
             if (seats.isEmpty()) {
                 send(session, Map.of("type", "error", "code", "NOT_YOUR_GAME"));
                 rawSession.close(CloseStatus.POLICY_VIOLATION.withReason("Not a player in this game"));
@@ -114,7 +115,8 @@ public class GameSocketHandler extends TextWebSocketHandler {
             Set<PieceColor> stored = (Set<PieceColor>) rawSession.getAttributes().get(SEATS);
             stored.clear();
             stored.addAll(seats);
-            send(session, Map.of("type", "game", "game", views.view(game, null)));
+            rawSession.getAttributes().put(PLAYER, hash);
+            send(session, Map.of("type", "game", "game", views.view(game, hash)));
             broadcastPresence(gameId);
         } else if ("ping".equals(type)) {
             send(session, Map.of("type", "pong"));
@@ -146,8 +148,10 @@ public class GameSocketHandler extends TextWebSocketHandler {
         if (sessions == null || sessions.isEmpty()) {
             return;
         }
-        Map<String, Object> message = Map.of("type", "game", "game", views.view(service.get(event.gameId()), null));
-        sessions.stream().filter(GameSocketHandler::authenticated).forEach(s -> send(s, message));
+        Game game = service.get(event.gameId());
+        // Each player gets the view for their own seat (yourColors, canUndo), like a REST response.
+        sessions.stream().filter(GameSocketHandler::authenticated).forEach(s ->
+                send(s, Map.of("type", "game", "game", views.view(game, (String) s.getAttributes().get(PLAYER)))));
     }
 
     private void broadcastPresence(UUID gameId) {

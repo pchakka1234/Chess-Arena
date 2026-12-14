@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, api } from '../api/client';
-import type { GameView } from '../api/types';
+import type { RoomView } from '../api/types';
 
 export function JoinPage() {
   const { code = '' } = useParams();
   const navigate = useNavigate();
-  const [room, setRoom] = useState<GameView | null>(null);
+  const [room, setRoom] = useState<RoomView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState(localStorage.getItem('chess-arena.player-name') ?? '');
   const [joining, setJoining] = useState(false);
@@ -16,7 +16,7 @@ export function JoinPage() {
       .getRoom(code)
       .then((game) => {
         // Already seated in this room (e.g. the creator opening their own link): go straight to the board.
-        if (game.yourColors.length > 0) navigate(`/game/${game.id}`, { replace: true });
+        if (game.seated && game.gameId) navigate(`/game/${game.gameId}`, { replace: true });
         else setRoom(game);
       })
       .catch((e) => setError(e instanceof ApiError && e.status === 404 ? 'There is no room with that code.' : e.message));
@@ -35,8 +35,8 @@ export function JoinPage() {
     }
   };
 
-  const host = room ? (room.white.joined ? room.white.name : room.black.name) : '';
-  const yourColor = room ? (room.white.joined ? 'Black' : 'White') : '';
+  const host = room?.hostName ?? 'Your friend';
+  const yourColor = room?.openSeat === 'WHITE' ? 'White' : 'Black';
 
   return (
     <main className="page center-page">
@@ -57,9 +57,9 @@ export function JoinPage() {
         {!error && room && room.status !== 'WAITING_FOR_OPPONENT' && (
           <>
             <h1>This room is full</h1>
-            <p className="muted">Both seats are taken. You can still watch the game.</p>
-            <Link className="btn btn-primary" to={`/game/${room.id}`}>
-              Watch the game
+            <p className="muted">Both seats are taken. Games are private to their two players.</p>
+            <Link className="btn btn-primary" to="/">
+              Back to home
             </Link>
           </>
         )}
@@ -68,7 +68,7 @@ export function JoinPage() {
             <h1>{host} invited you to play</h1>
             <p className="muted">
               You’ll play as {yourColor}
-              {room.clock ? ` with a ${room.clock.initialMs / 60000}+${room.clock.incrementMs / 1000} clock` : ', untimed'}.
+              {room.initialMs != null ? ` with a ${room.initialMs / 60000}+${(room.incrementMs ?? 0) / 1000} clock` : ', untimed'}.
             </p>
             <label className="field">
               <span>Your name</span>

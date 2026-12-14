@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Color, GameView } from '../api/types';
 import { StockfishEngine, type EngineLine, type EngineStatus } from '../engine/stockfish';
 import { isTerminal } from '../analysis/tree';
@@ -9,6 +9,9 @@ import { isTerminal } from '../analysis/tree';
  */
 export function useEngineInstance(needed: boolean) {
   const [state, setState] = useState<{ engine: StockfishEngine | null; status: EngineStatus }>({ engine: null, status: 'loading' });
+  // Bumped by restart(): the effect below then tears down the failed worker and starts a fresh one.
+  const [attempt, setAttempt] = useState(0);
+  const restart = useCallback(() => setAttempt((a) => a + 1), []);
   useEffect(() => {
     if (!needed) return;
     let instance: StockfishEngine;
@@ -27,8 +30,8 @@ export function useEngineInstance(needed: boolean) {
       instance.terminate();
       setState({ engine: null, status: 'loading' });
     };
-  }, [needed]);
-  return state;
+  }, [needed, attempt]);
+  return { ...state, restart };
 }
 
 /**

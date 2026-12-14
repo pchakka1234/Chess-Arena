@@ -47,7 +47,8 @@ export function useGame(gameId: string) {
       if (prev && prev.id === next.id) {
         // The version increases with every change, so it orders updates exactly (timestamps can tie).
         if (next.version < prev.version) return s;
-        if (fromSocket) next = { ...next, yourColors: prev.yourColors, canUndo: prev.canUndo };
+        // Older servers sent socket updates without the viewer's seats; keep the ones we know.
+        if (fromSocket && next.yourColors.length === 0) next = { ...next, yourColors: prev.yourColors, canUndo: prev.canUndo };
       }
       const pending = s.pending && next.ply > s.pending.basePly ? null : s.pending;
       return { ...s, game: next, receivedAt: Date.now(), loadError: null, pending };

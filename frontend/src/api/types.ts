@@ -117,3 +117,15 @@ export interface CreateGameRequest {
   computerLevel?: number;
   timeControl?: TimeControl | null;
 }
+
+/** What a room code shows before joining; see the backend's RoomView. */
+export interface RoomView {
+  code: string;
+  status: GameStatus;
+  hostName: string | null;
+  openSeat: Color | null;
+  initialMs: number | null;
+  incrementMs: number | null;
+  seated: boolean;
+  gameId: string | null;
+}

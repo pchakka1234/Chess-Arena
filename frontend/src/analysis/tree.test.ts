@@ -1,7 +1,7 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { parsePgn, validateFen, ImportError } from './pgn';
-import { createTree, hasVariations, mainline, pathTo, toMovetext, toPgn, treeReducer, type AnalysisTree, type TreeAction } from './tree';
+import { countGames, parsePgn, validateFen, ImportError } from './pgn';
+import { continuationPgn, createTree, hasVariations, mainline, pathTo, toMovetext, toPgn, treeReducer, type AnalysisTree, type TreeAction } from './tree';
 
 const START = new Chess().fen();
 
@@ -146,7 +146,8 @@ describe('PGN import', () => {
     );
     expect(headers.White).toBe('A');
     expect(mainline(tree).map((n) => n.san)).toEqual(['e4', 'e5', 'Nf3', 'Nc6']);
-    expect(toMovetext(tree)).toBe('1. e4 e5 (1... c5 2. Nf3 (2. c3 d5) 2... d6) 2. Nf3 Nc6');
+    // Comments and NAGs are kept ("!" is written as its NAG, $1).
+    expect(toMovetext(tree)).toBe('1. e4 {best by test} 1... e5 (1... c5 2. Nf3 (2. c3 d5) 2... d6) 2. Nf3 $1 Nc6 $1');
   });
 
   it('round-trips its own export', () => {
@@ -172,5 +173,66 @@ describe('PGN import', () => {
     expect(validateFen('  4k3/8/8/8/8/8/8/4K3   w - - 0 1 ')).toBe('4k3/8/8/8/8/8/8/4K3 w - - 0 1');
     expect(() => validateFen('8/8/8/8/8/8/8/8 w - - 0 1')).toThrow(ImportError);
     expect(() => validateFen('')).toThrow(ImportError);
+  });
+});
+
+describe('PGN round trips and edge cases', () => {
+  const strip = (pgn: string) => pgn.split('\n\n').slice(1).join(' ').replace(/\s+/g, ' ').trim();
+
+  it('takes headers only from the imported game and can import any game of several', () => {
+    const text = `[Event "First"]
+[White "A"]
+
+1. e4 e5 1-0
+
+[Event "Second"]
+[Black "B"]
+
+1. d4 d5 2. c4 0-1`;
+    expect(countGames(text)).toBe(2);
+    const first = parsePgn(text);
+    expect(first.headers).toEqual({ Event: 'First', White: 'A' });
+    expect(first.gameCount).toBe(2);
+    expect(mainline(first.tree).map((n) => n.san)).toEqual(['e4', 'e5']);
+    const second = parsePgn(text, 1);
+    expect(second.headers).toEqual({ Event: 'Second', Black: 'B' });
+    expect(mainline(second.tree).map((n) => n.san)).toEqual(['d4', 'd5', 'c4']);
+    expect(() => parsePgn(text, 2)).toThrow(ImportError);
+  });
+
+  it('keeps comments, NAGs and suffix annotations through repeated import and export', () => {
+    const text = '{Opening notes} 1. e4 $1 {best by test} e5 2. Nf3!? ({Also} 2. Bc4 Nf6 $6) 2... Nc6 3. Bb5?! a6 *';
+    const once = toPgn(parsePgn(text).tree, { Event: 'x' });
+    expect(strip(once)).toBe(
+      '{Opening notes} 1. e4 $1 {best by test} 1... e5 2. Nf3 $5 ({Also} 2. Bc4 Nf6 $6) 2... Nc6 3. Bb5 $6 a6 *',
+    );
+    const twice = toPgn(parsePgn(once).tree, { Event: 'x' });
+    const thrice = toPgn(parsePgn(twice).tree, { Event: 'x' });
+    expect(twice).toBe(once);
+    expect(thrice).toBe(once);
+  });
+
+  it('numbers moves correctly from a Black-to-move position and keeps promotions', () => {
+    const fen = '8/1P6/8/8/8/2k5/8/K7 b - - 0 41';
+    const text = `[SetUp "1"]\n[FEN "${fen}"]\n\n41... Kb4 (41... Kd4 42. b8=N) 42. b8=Q+ Ka4 *`;
+    const parsed = parsePgn(text);
+    const out = toPgn(parsed.tree, {});
+    expect(out).toContain(`[FEN "${fen}"]`);
+    expect(strip(out)).toBe('41... Kb4 (41... Kd4 42. b8=N) 42. b8=Q+ Ka4 *');
+    expect(toPgn(parsePgn(out).tree, {})).toBe(out);
+  });
+
+  it('exports analysis after the last game move separately, never inside the game', () => {
+    let tree = createTree(START, seed(['e4', 'e5']), true);
+    tree = treeReducer(tree, { type: 'last' });
+    tree = treeReducer(tree, { type: 'play', uci: 'g1f3' });
+    tree = treeReducer(tree, { type: 'play', uci: 'b8c6' });
+    expect(strip(toPgn(tree, {}, '1/2-1/2'))).toBe('1. e4 e5 1/2-1/2');
+    const cont = continuationPgn(tree, { Event: 'Continuation' })!;
+    expect(cont).toContain('[SetUp "1"]');
+    expect(cont).toContain(`[FEN "${mainline(tree).at(-1)!.fen}"]`);
+    expect(strip(cont)).toBe('2. Nf3 Nc6 *');
+    expect(mainline(parsePgn(cont).tree).map((n) => n.san)).toEqual(['Nf3', 'Nc6']);
+    expect(continuationPgn(createTree(START, seed(['e4']), true), {})).toBeNull();
   });
 });

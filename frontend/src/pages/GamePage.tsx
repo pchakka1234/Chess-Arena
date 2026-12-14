@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api/client';
 import type { Color, GameView } from '../api/types';
 import { reviewLine, type MoveReview } from '../analysis/review';
-import { createTree, hasVariations, mainline, toPgn } from '../analysis/tree';
+import { continuationPgn, continuationStart, createTree, hasVariations, mainline, toPgn } from '../analysis/tree';
 import { useTree, useTreeKeyboard, useTreeView } from '../analysis/useTree';
 import { Board, type BoardArrow } from '../components/Board';
 import { EnginePanel } from '../components/analysis/EnginePanel';
@@ -54,7 +54,7 @@ export function GamePage() {
   const humanColor: Color | null = computerColor ? (computerColor === 'WHITE' ? 'BLACK' : 'WHITE') : null;
 
   const socket = useGameSocket(gameId, isOnline, useCallback((g: GameView) => accept(g, true), [accept]));
-  const { engine, status: engineStatus } = useEngineInstance(game?.mode === 'COMPUTER' || (engineOn && !!finished));
+  const { engine, status: engineStatus, restart: restartEngine } = useEngineInstance(game?.mode === 'COMPUTER' || (engineOn && !!finished));
   const totalPly = game?.ply ?? 0;
   const viewPly = review && review.base === totalPly ? review.ply : null;
   const live = viewPly === null;
@@ -291,20 +291,24 @@ export function GamePage() {
     }
   };
 
+  const analysisHeaders = () => ({
+    Event: `Chess Arena ${MODE_LABEL[game.mode]} game (analysis)`,
+    Site: window.location.origin,
+    Date: game.createdAt.slice(0, 10).replace(/-/g, '.'),
+    White: game.white.name,
+    Black: game.black.name,
+    Annotator: 'Chess Arena',
+  });
+
   const exportAnalysis = () => {
-    const pgn = toPgn(
-      tree,
-      {
-        Event: `Chess Arena ${MODE_LABEL[game.mode]} game (analysis)`,
-        Site: window.location.origin,
-        Date: game.createdAt.slice(0, 10).replace(/-/g, '.'),
-        White: game.white.name,
-        Black: game.black.name,
-        Annotator: 'Chess Arena',
-      },
-      pgnResult(game.result),
-    );
+    const pgn = toPgn(tree, analysisHeaders(), pgnResult(game.result));
     downloadText(`chess-arena-${game.id.slice(0, 8)}-analysis.pgn`, pgn, 'application/x-chess-pgn');
+  };
+
+  // Lines played after the final move go in their own file, starting from the final position.
+  const exportContinuation = () => {
+    const pgn = continuationPgn(tree, { ...analysisHeaders(), Event: `Chess Arena analysis after the end of the game` });
+    if (pgn) downloadText(`chess-arena-${game.id.slice(0, 8)}-continuation.pgn`, pgn, 'application/x-chess-pgn');
   };
 
   const variations = finished && hasVariations(tree);
@@ -347,6 +351,14 @@ export function GamePage() {
               <p className={`status-line${finished ? ' finished' : ''}`} role="status" aria-live="polite">
                 {statusLine}
               </p>
+              {game.mode === 'COMPUTER' && !finished && engineStatus === 'error' && (
+                <p className="form-error" role="alert">
+                  Stockfish stopped responding.{' '}
+                  <button className="btn btn-ghost btn-small" onClick={restartEngine}>
+                    Restart engine
+                  </button>
+                </p>
+              )}
             </div>
             <div className="toolbar">
               {isOnline && socket.status !== 'open' && (
@@ -489,6 +501,15 @@ export function GamePage() {
                 <button className="btn btn-ghost btn-small" onClick={exportAnalysis}>
                   <Icon name="branch" size={16} /> Export analysis
                 </button>
+                {continuationStart(tree) && (
+                  <button
+                    className="btn btn-ghost btn-small"
+                    onClick={exportContinuation}
+                    title="Lines played after the last move, as a PGN starting from the final position"
+                  >
+                    <Icon name="download" size={16} /> Export continuation
+                  </button>
+                )}
               </div>
               <EnginePanel
                 enabled={engineOn}
@@ -499,6 +520,7 @@ export function GamePage() {
                 done={analysis.done}
                 terminal={analysis.terminal}
                 status={engineStatus}
+                onRestart={restartEngine}
                 onPlayLine={(ucis) => dispatch({ type: 'playLine', from: tree.currentId, ucis })}
               />
               <ReviewSummary

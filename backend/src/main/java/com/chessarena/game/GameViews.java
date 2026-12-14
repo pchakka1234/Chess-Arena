@@ -6,6 +6,7 @@ import com.chessarena.chess.PositionStatus;
 import com.chessarena.game.dto.GameSummary;
 import com.chessarena.game.dto.GameView;
 import com.chessarena.game.dto.GameView.ClockView;
+import com.chessarena.game.dto.RoomView;
 import com.chessarena.game.dto.GameView.MoveView;
 import com.chessarena.game.dto.GameView.PlayerView;
 import org.springframework.stereotype.Component;
@@ -71,6 +72,16 @@ public class GameViews {
         return new GameSummary(game.getId(), game.getMode(), game.getStatus(), game.getResult(), game.getTermination(),
                 game.getWhiteName(), game.getBlackName(), service.seatsOf(game, viewerHash).stream().sorted().toList(),
                 game.getPlyCount(), game.getCurrentFen(), timeControlLabel(game), game.getCreatedAt(), game.getUpdatedAt());
+    }
+
+    public RoomView room(Game game, String viewerHash) {
+        boolean seated = viewerHash != null && !service.seatsOf(game, viewerHash).isEmpty();
+        boolean open = game.getStatus() == GameStatus.WAITING_FOR_OPPONENT;
+        PieceColor openSeat = !open ? null : game.getWhitePlayerHash() == null ? PieceColor.WHITE : PieceColor.BLACK;
+        String host = game.getWhitePlayerHash() != null ? game.getWhiteName() : game.getBlackName();
+        return new RoomView(game.getRoomCode(), game.getStatus(), open ? host : null, openSeat,
+                game.isTimed() ? game.getInitialTimeMs() : null, game.isTimed() ? game.getIncrementMs() : null,
+                seated, seated ? game.getId() : null);
     }
 
     private PlayerView player(Game game, PieceColor color) {

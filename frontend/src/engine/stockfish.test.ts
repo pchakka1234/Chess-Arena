@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { parseInfo, StockfishEngine } from './stockfish';
 
 describe('UCI info parsing', () => {
@@ -92,5 +93,51 @@ describe('StockfishEngine scheduling', () => {
     expect(engine.status).toBe('error');
     expect(await engine.analyze(START, 10, 1, () => {}).result).toBeNull();
     expect(statuses).toContain('error');
+  });
+});
+
+describe('StockfishEngine timeouts', () => {
+  class SilentWorker {
+    onmessage: ((e: MessageEvent) => void) | null = null;
+    onerror: ((e: Event) => void) | null = null;
+    terminated = false;
+    answer = true;
+    postMessage(cmd: string) {
+      if (!this.answer) return;
+      const reply = cmd === 'uci' ? 'uciok' : cmd === 'isready' ? 'readyok' : null;
+      if (reply) queueMicrotask(() => this.onmessage?.({ data: reply } as MessageEvent));
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  it('fails and stops the worker when it never finishes loading', async () => {
+    vi.useFakeTimers();
+    const worker = new SilentWorker();
+    worker.answer = false;
+    const engine = new StockfishEngine(() => worker, { initMs: 1000, stallMs: 500 });
+    const result = engine.bestMove('8/8/8/8/8/8/8/K6k w - - 0 1', 1).result;
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(engine.status).toBe('error');
+    expect(engine.failure).toBe('timeout');
+    expect(worker.terminated).toBe(true);
+    await expect(result).resolves.toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('fails a search that goes silent instead of waiting forever', async () => {
+    vi.useFakeTimers();
+    const worker = new SilentWorker(); // answers the handshake, then never prints a search result
+    const engine = new StockfishEngine(() => worker, { initMs: 1000, stallMs: 500 });
+    const result = engine.analyze('8/8/8/8/8/8/8/K6k w - - 0 1', 10, 1, () => undefined).result;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(engine.status).toBe('ready');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(engine.status).toBe('error');
+    await expect(result).resolves.toBeNull();
+    // Later requests resolve at once instead of hanging.
+    await expect(engine.bestMove('8/8/8/8/8/8/8/K6k w - - 0 1', 1).result).resolves.toBeNull();
+    vi.useRealTimers();
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { ImportError, MAX_IMPORT_CHARS, parsePgn, validateFen } from '../analysis/pgn';
+import { ImportError, MAX_IMPORT_CHARS, countGames, parsePgn, validateFen } from '../analysis/pgn';
 import { createTree, hasVariations, toPgn, type AnalysisTree } from '../analysis/tree';
 import { useTree, useTreeKeyboard, useTreeView } from '../analysis/useTree';
 import { Board, type BoardArrow } from '../components/Board';
@@ -48,7 +48,7 @@ export function AnalysisPage() {
   const [editPiece, setEditPiece] = useState('P');
   useTreeKeyboard(dispatch, editorFen === null);
 
-  const { engine, status } = useEngineInstance(engineOn && editorFen === null);
+  const { engine, status, restart } = useEngineInstance(engineOn && editorFen === null);
   const analysis = useAnalysis(engine, view.current.fen, engineOn && editorFen === null, ANALYSIS_DEPTHS[settings.analysisSpeed], settings.engineLines);
 
   // Keep a copy of the work in this tab's session storage.
@@ -173,6 +173,7 @@ export function AnalysisPage() {
                 done={analysis.done}
                 terminal={analysis.terminal}
                 status={status}
+                onRestart={restart}
                 onPlayLine={(ucis) => dispatch({ type: 'playLine', from: tree.currentId, ucis })}
               />
             </>
@@ -212,6 +213,8 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
   const [pgnText, setPgnText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [gameIndex, setGameIndex] = useState(0);
+  const games = pgnText.trim() ? countGames(pgnText) : 0;
   const fileRef = useRef<HTMLInputElement>(null);
 
   const attempt = (fn: () => AnalysisTree) => {
@@ -232,6 +235,13 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
       return;
     }
     const text = await file.text();
+    // A file with several games is shown in the text box so one can be picked; a single game loads at once.
+    if (countGames(text) > 1) {
+      setPgnText(text);
+      setGameIndex(0);
+      setError(null);
+      return;
+    }
     attempt(() => parsePgn(text).tree);
   };
 
@@ -268,10 +278,29 @@ function ImportPanel({ fen, onLoad }: { fen: string; onLoad: (tree: AnalysisTree
       </label>
       <label className="field">
         <span>Paste PGN (variations and comments are supported)</span>
-        <textarea className="textarea" value={pgnText} maxLength={MAX_IMPORT_CHARS} onChange={(e) => setPgnText(e.target.value)} placeholder="1. e4 e5 (1... c5) 2. Nf3 …" aria-label="PGN to load" />
+        <textarea
+          className="textarea"
+          value={pgnText}
+          maxLength={MAX_IMPORT_CHARS}
+          onChange={(e) => {
+            setPgnText(e.target.value);
+            setGameIndex(0);
+          }} placeholder="1. e4 e5 (1... c5) 2. Nf3 …" aria-label="PGN to load" />
       </label>
+      {games > 1 && (
+        <label className="field">
+          <span>This PGN has {games} games. Choose which one to load.</span>
+          <select className="input" value={gameIndex} onChange={(e) => setGameIndex(Number(e.target.value))} aria-label="Game to load">
+            {Array.from({ length: games }, (_, i) => (
+              <option key={i} value={i}>
+                Game {i + 1}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="import-actions">
-        <button className="btn btn-primary" disabled={!pgnText.trim()} onClick={() => attempt(() => parsePgn(pgnText).tree)}>
+        <button className="btn btn-primary" disabled={!pgnText.trim()} onClick={() => attempt(() => parsePgn(pgnText, gameIndex).tree)}>
           Load PGN
         </button>
         <button className="btn btn-ghost" onClick={() => fileRef.current?.click()}>

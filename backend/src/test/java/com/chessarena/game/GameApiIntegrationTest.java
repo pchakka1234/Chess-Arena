@@ -89,8 +89,19 @@ class GameApiIntegrationTest {
         return r.body();
     }
 
+    /** The version a well-behaved client would send: the one stored now. Stale-version cases build their own body. */
+    long versionOf(String gameId) {
+        return games.findById(UUID.fromString(gameId)).map(Game::getVersion).orElse(0L);
+    }
+
     Response move(String gameId, String token, String uci, int expectedPly) throws Exception {
-        return call(post("/api/games/{id}/moves", gameId), token, java.util.Map.of("uci", uci, "expectedPly", expectedPly));
+        return call(post("/api/games/{id}/moves", gameId), token,
+                java.util.Map.of("uci", uci, "expectedPly", expectedPly, "expectedVersion", versionOf(gameId)));
+    }
+
+    Response undo(String gameId, String token, int expectedPly) throws Exception {
+        return call(post("/api/games/{id}/undo", gameId), token,
+                java.util.Map.of("expectedPly", expectedPly, "expectedVersion", versionOf(gameId)));
     }
 
     JsonNode playAll(String gameId, String token, String... ucis) throws Exception {
@@ -198,9 +209,9 @@ class GameApiIntegrationTest {
             assertThat(move(id, null, "e2e4", 0).code()).isEqualTo("MISSING_PLAYER_TOKEN");
             assertThat(move(id, "short", "e2e4", 0).code()).isEqualTo("INVALID_PLAYER_TOKEN");
 
+            // Someone else's game looks the same as one that does not exist.
             Response stranger = move(id, newToken(), "e2e4", 0);
-            assertThat(stranger.status()).isEqualTo(403);
-            assertThat(stranger.code()).isEqualTo("NOT_YOUR_GAME");
+            assertThat(stranger.status()).isEqualTo(404);
         }
 
         @Test
@@ -240,7 +251,7 @@ class GameApiIntegrationTest {
             long seenVersion = afterE4.path("version").asLong();
 
             // Elsewhere (another tab), the move is taken back and a different one is played: same ply, new position.
-            assertThat(call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 1)).status()).isEqualTo(200);
+            assertThat(undo(id, token, 1).status()).isEqualTo(200);
             JsonNode afterD4 = move(id, token, "d2d4", 0).body();
             assertThat(afterD4.path("ply").asInt()).isEqualTo(1);
             assertThat(afterD4.path("version").asLong()).isGreaterThan(seenVersion);
@@ -328,7 +339,7 @@ class GameApiIntegrationTest {
             JsonNode before = playAll(id, token, "e2e4", "e7e5", "e1e2");
             assertThat(before.path("fen").asString()).contains(" b kq ");
 
-            Response undone = call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 3));
+            Response undone = undo(id, token, 3);
             assertThat(undone.status()).isEqualTo(200);
             assertThat(undone.body().path("fen").asString())
                     .isEqualTo("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
@@ -345,7 +356,7 @@ class GameApiIntegrationTest {
             assertThat(call(post("/api/games/{id}/draw/claim", id), token, null).code()).isEqualTo("DRAW_NOT_CLAIMABLE");
 
             // Undo and replay the same move: the repetition count is rebuilt from the database, not from memory.
-            call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 7));
+            undo(id, token, 7);
             state = playAll(id, token, "f3g1", "f6g8");
             assertThat(state.path("threefoldClaimable").asBoolean()).isTrue();
 
@@ -388,7 +399,7 @@ class GameApiIntegrationTest {
             assertThat(game.path("black").path("computer").asBoolean()).isTrue();
             playAll(id, token, "e2e4", "c7c5");
 
-            JsonNode undone = call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 2)).body();
+            JsonNode undone = undo(id, token, 2).body();
             assertThat(undone.path("ply").asInt()).isZero();
             assertThat(undone.path("sideToMove").asString()).isEqualTo("WHITE");
         }
@@ -461,7 +472,7 @@ class GameApiIntegrationTest {
             playAll(id, token, "e2e4", "e7e5");
             clock.advance(Duration.ofSeconds(20));
             playAll(id, token, "g1f3");
-            JsonNode undone = call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 3)).body();
+            JsonNode undone = undo(id, token, 3).body();
             assertThat(undone.path("clock").path("whiteMs").asLong()).isEqualTo(300_000);
         }
     }
@@ -487,7 +498,7 @@ class GameApiIntegrationTest {
             assertThat(move(id, host, "e2e4", 0).status()).isEqualTo(200);
             assertThat(move(id, host, "e7e5", 1).code()).isEqualTo("NOT_YOUR_TURN");
             assertThat(move(id, guest, "e7e5", 1).status()).isEqualTo(200);
-            assertThat(call(post("/api/games/{id}/undo", id), host, java.util.Map.of("expectedPly", 2)).code())
+            assertThat(undo(id, host, 2).code())
                     .isEqualTo("UNDO_NOT_ALLOWED");
         }
 
@@ -537,6 +548,97 @@ class GameApiIntegrationTest {
             assertThat(call(get("/api/games/{id}/pgn", id), stranger, null).status()).isEqualTo(404);
             assertThat(call(get("/api/games/{id}/legal-moves", id), stranger, null).status()).isEqualTo(404);
             assertThat(call(post("/api/games/{id}/flag", id), stranger, null).status()).isEqualTo(404);
+        }
+
+        @Test
+        void aRetryOfTheLastMoveDoesNotLeakTheGameToAStranger() throws Exception {
+            String owner = newToken();
+            String id = createLocal(owner).path("id").asString();
+            move(id, owner, "e2e4", 0);
+            // Same body the owner's retry would send, but another token: no game data comes back.
+            Response stranger = move(id, newToken(), "e2e4", 0);
+            assertThat(stranger.status()).isEqualTo(404);
+            assertThat(stranger.body().has("moves")).isFalse();
+        }
+
+        @Test
+        void onlyThePlayerWhoMadeAMoveGetsTheRetryAnswerForIt() throws Exception {
+            String host = newToken();
+            String guest = newToken();
+            String id = onlineGame(host, guest);
+            assertThat(move(id, host, "e2e4", 0).status()).isEqualTo(200);
+            // The guest replays White's move as if it were a retry: it is stale, not a success.
+            Response replay = move(id, guest, "e2e4", 0);
+            assertThat(replay.status()).isEqualTo(409);
+            assertThat(replay.code()).isEqualTo("STALE_STATE");
+            assertThat(move(id, host, "e2e4", 0).status()).isEqualTo(200);
+        }
+
+        @Test
+        void strangersCannotChangeAGameAndTheGameIsUnchanged() throws Exception {
+            String owner = newToken();
+            String stranger = newToken();
+            String id = createLocal(owner).path("id").asString();
+            move(id, owner, "e2e4", 0);
+            long before = versionOf(id);
+
+            assertThat(move(id, stranger, "e7e5", 1).status()).isEqualTo(404);
+            assertThat(undo(id, stranger, 1).status()).isEqualTo(404);
+            for (String action : List.of("resign", "draw/offer", "draw/accept", "draw/decline", "draw/claim", "rematch", "rematch/decline")) {
+                int status = call(post("/api/games/{id}/" + action, id), stranger, null).status();
+                assertThat(status).as(action).isIn(403, 404);
+            }
+            assertThat(versionOf(id)).isEqualTo(before);
+            JsonNode game = call(get("/api/games/{id}", id), owner, null).body();
+            assertThat(game.path("status").asString()).isEqualTo("ACTIVE");
+            assertThat(game.path("ply").asInt()).isEqualTo(1);
+        }
+
+        @Test
+        void aRoomCodeRevealsOnlyWhatIsNeededToJoin() throws Exception {
+            String host = newToken();
+            JsonNode created = call(post("/api/games"), host, java.util.Map.of("mode", "ONLINE", "playerName", "Host", "color", "WHITE")).body();
+            String code = created.path("roomCode").asString();
+
+            JsonNode open = call(get("/api/rooms/{code}", code), newToken(), null).body();
+            assertThat(open.path("hostName").asString()).isEqualTo("Host");
+            assertThat(open.path("openSeat").asString()).isEqualTo("BLACK");
+            assertThat(open.path("seated").asBoolean()).isFalse();
+            assertThat(open.path("gameId").isNull()).isTrue();
+            assertThat(open.has("moves")).isFalse();
+            assertThat(open.has("fen")).isFalse();
+
+            // The host's own link leads back to the game.
+            JsonNode mine = call(get("/api/rooms/{code}", code), host, null).body();
+            assertThat(mine.path("gameId").asString()).isEqualTo(created.path("id").asString());
+
+            // After the game starts a stranger learns only that the room is full.
+            String guest = newToken();
+            call(post("/api/rooms/{code}/join", code), guest, null);
+            move(created.path("id").asString(), host, "e2e4", 0);
+            JsonNode full = call(get("/api/rooms/{code}", code), newToken(), null).body();
+            assertThat(full.path("status").asString()).isEqualTo("ACTIVE");
+            assertThat(full.path("openSeat").isNull()).isTrue();
+            assertThat(full.path("hostName").isNull()).isTrue();
+            assertThat(full.path("gameId").isNull()).isTrue();
+            assertThat(full.has("moves")).isFalse();
+        }
+
+        @Test
+        void movesAndUndoMustCarryTheGameVersion() throws Exception {
+            String token = newToken();
+            String id = createLocal(token).path("id").asString();
+            assertThat(call(post("/api/games/{id}/moves", id), token, java.util.Map.of("uci", "e2e4", "expectedPly", 0)).status())
+                    .isEqualTo(400);
+            move(id, token, "e2e4", 0);
+            assertThat(call(post("/api/games/{id}/undo", id), token, java.util.Map.of("expectedPly", 1)).status()).isEqualTo(400);
+            assertThat(versionOf(id)).isEqualTo(call(get("/api/games/{id}", id), token, null).body().path("version").asLong());
+        }
+
+        private String onlineGame(String host, String guest) throws Exception {
+            JsonNode created = call(post("/api/games"), host, java.util.Map.of("mode", "ONLINE", "playerName", "Host", "color", "WHITE")).body();
+            call(post("/api/rooms/{code}/join", created.path("roomCode").asString()), guest, null);
+            return created.path("id").asString();
         }
     }
 

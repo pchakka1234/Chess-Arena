@@ -13,6 +13,8 @@ interface EnginePanelProps {
   done: boolean;
   terminal: boolean;
   status: EngineStatus;
+  /** Starts a fresh engine after a failure. */
+  onRestart?: () => void;
   /** Plays the first `count` moves of a line from the current position. */
   onPlayLine: (ucis: string[]) => void;
 }
@@ -20,7 +22,7 @@ interface EnginePanelProps {
 const SPEED_LABEL: Record<AnalysisSpeed, string> = { fast: 'Fast', balanced: 'Balanced', deep: 'Deep' };
 
 /** Stockfish lines for the shown position. Clicking any move in a line plays the line up to that move. */
-export function EnginePanel({ enabled, onToggle, fen, lines, depth, done, terminal, status, onPlayLine }: EnginePanelProps) {
+export function EnginePanel({ enabled, onToggle, fen, lines, depth, done, terminal, status, onRestart, onPlayLine }: EnginePanelProps) {
   const { settings, update } = useSettings();
   const target = ANALYSIS_DEPTHS[settings.analysisSpeed];
 
@@ -45,7 +47,7 @@ export function EnginePanel({ enabled, onToggle, fen, lines, depth, done, termin
   );
 
   const statusText = (() => {
-    if (status === 'error') return 'Stockfish could not start in this browser.';
+    if (status === 'error') return 'Stockfish stopped responding.';
     if (terminal) return 'Game over in this position.';
     if (status === 'loading') return 'Loading Stockfish…';
     if (lines.length === 0) return 'Analysing…';
@@ -116,6 +118,11 @@ export function EnginePanel({ enabled, onToggle, fen, lines, depth, done, termin
           <p className="engine-meta" role="status">
             {!done && !terminal && status === 'ready' && <span className="spinner small" aria-hidden="true" />}
             <span>{statusText}</span>
+            {status === 'error' && onRestart && (
+              <button className="btn btn-ghost btn-small" onClick={onRestart}>
+                Restart engine
+              </button>
+            )}
             <span className="faint">· Stockfish 19 lite</span>
           </p>
         </>

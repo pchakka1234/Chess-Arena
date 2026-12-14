@@ -122,14 +122,17 @@ public class GameService {
     }
 
     @Transactional
-    public Game move(UUID id, String uci, int expectedPly, Long expectedVersion, String playerHash) {
-        Game game = get(id);
+    public Game move(UUID id, String uci, int expectedPly, long expectedVersion, String playerHash) {
+        // Authorise before anything about the game is returned, including the retry answer below.
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
 
-        // Same move re-sent after a network retry: the first request already applied it, so answer with the current state.
+        // Same move re-sent after a network retry: the first request already applied it, so answer with the current
+        // state. Only the player who made that move gets this answer; anyone else is told the request is stale.
         if (expectedPly == game.getPlyCount() - 1) {
             List<GameMove> history = moves.findByGameIdOrderByPlyAsc(id);
-            if (!history.isEmpty() && history.getLast().getUci().equalsIgnoreCase(uci.trim())) {
+            if (!history.isEmpty() && history.getLast().getUci().equalsIgnoreCase(uci.trim())
+                    && seatsOf(game, playerHash).contains(history.getLast().getColor())) {
                 return game;
             }
         }
@@ -162,8 +165,8 @@ public class GameService {
 
     /** Takes back the last move (local) or the last full turn so it is the human's move again (computer). */
     @Transactional
-    public Game undo(UUID id, int expectedPly, Long expectedVersion, String playerHash) {
-        Game game = get(id);
+    public Game undo(UUID id, int expectedPly, long expectedVersion, String playerHash) {
+        Game game = getForPlayer(id, playerHash);
         Instant now = clock.instant();
         if (game.getMode() == GameMode.ONLINE) {
             throw ApiException.conflict("UNDO_NOT_ALLOWED", "Takebacks are not available in online games");
@@ -490,11 +493,11 @@ public class GameService {
 
     /**
      * The ply alone is not enough: after an undo and a different move the game is back at the same ply in another
-     * position. The version changes on every update, so a client that sends it can never act on a position it has not
-     * seen. The ply check stays for clients that do not send a version.
+     * position. The version changes on every update, so a request can never act on a position its sender has not seen.
+     * Both are required.
      */
-    private static void requireCurrent(Game game, int expectedPly, Long expectedVersion) {
-        if (expectedPly != game.getPlyCount() || (expectedVersion != null && expectedVersion != game.getVersion())) {
+    private static void requireCurrent(Game game, int expectedPly, long expectedVersion) {
+        if (expectedPly != game.getPlyCount() || expectedVersion != game.getVersion()) {
             throw ApiException.conflict("STALE_STATE", "The game has moved on since you last saw it. Showing the latest position.");
         }
     }

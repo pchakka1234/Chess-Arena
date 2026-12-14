@@ -20,25 +20,101 @@ export function validateFen(fen: string): string {
 
 export interface ParsedPgn {
   tree: AnalysisTree;
+  /** The headers of the imported game only. */
   headers: Record<string, string>;
+  /** Index of the imported game and how many games the text holds. */
+  gameIndex: number;
+  gameCount: number;
+}
+
+type Token =
+  | { kind: 'header'; key: string; value: string }
+  | { kind: 'comment'; text: string }
+  | { kind: 'open' }
+  | { kind: 'close' }
+  | { kind: 'nag'; value: number }
+  | { kind: 'result'; text: string }
+  | { kind: 'move'; san: string; nags: number[] };
+
+/** Suffix annotations and the NAGs they stand for (PGN standard 10). */
+const SUFFIX_NAGS: Record<string, number> = { '!': 1, '?': 2, '!!': 3, '??': 4, '!?': 5, '?!': 6 };
+
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  const re =
+    /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]|\{([^}]*)\}|;([^\n]*)|(\()|(\))|\$(\d+)|(1-0|0-1|1\/2-1\/2|\*)|(\d+\.+)|([^\s(){};[\]]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m[1] !== undefined) tokens.push({ kind: 'header', key: m[1], value: m[2].replace(/\\(.)/g, '$1') });
+    else if (m[3] !== undefined) tokens.push({ kind: 'comment', text: m[3].trim().replace(/\s+/g, ' ') });
+    else if (m[4] !== undefined) tokens.push({ kind: 'comment', text: m[4].trim() });
+    else if (m[5]) tokens.push({ kind: 'open' });
+    else if (m[6]) tokens.push({ kind: 'close' });
+    else if (m[7]) tokens.push({ kind: 'nag', value: Number(m[7]) });
+    else if (m[8]) tokens.push({ kind: 'result', text: m[8] });
+    else if (m[9]) continue; // move number
+    else if (m[10]) {
+      // A move, possibly with its number and suffix annotations attached ("12.Nf3!?").
+      const raw = m[10].replace(/^\d+\.+/, '');
+      const suffix = raw.match(/[!?]+$/)?.[0] ?? '';
+      const san = raw.slice(0, raw.length - suffix.length);
+      if (!san) {
+        if (SUFFIX_NAGS[suffix]) tokens.push({ kind: 'nag', value: SUFFIX_NAGS[suffix] });
+        continue;
+      }
+      tokens.push({ kind: 'move', san, nags: SUFFIX_NAGS[suffix] ? [SUFFIX_NAGS[suffix]] : [] });
+    }
+  }
+  return tokens;
 }
 
 /**
- * Parses PGN including nested variations (RAV), comments, NAGs and move numbers. Only the first game in the text is
- * read. Moves are checked with chess.js; the first illegal move stops the import with an error naming it.
+ * Splits a token stream into games. A game ends at its result token (outside variations), or when a header appears
+ * after its moves have begun.
  */
-export function parsePgn(text: string): ParsedPgn {
-  if (text.length > MAX_IMPORT_CHARS) throw new ImportError('That PGN is too large (limit 200 KB).');
-  const headers: Record<string, string> = {};
-  const headerRe = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm;
-  let m: RegExpExecArray | null;
-  while ((m = headerRe.exec(text))) headers[m[1]] = m[2].replace(/\\(.)/g, '$1');
+function splitGames(tokens: Token[]): Token[][] {
+  const games: Token[][] = [];
+  let current: Token[] = [];
+  let depth = 0;
+  let inMoves = false;
+  const finish = () => {
+    if (current.some((t) => t.kind !== 'comment')) games.push(current);
+    current = [];
+    depth = 0;
+    inMoves = false;
+  };
+  for (const t of tokens) {
+    if (t.kind === 'header' && inMoves) finish();
+    current.push(t);
+    if (t.kind === 'open') depth++;
+    else if (t.kind === 'close') depth--;
+    else if (t.kind === 'move') inMoves = true;
+    else if (t.kind === 'result' && depth <= 0) finish();
+  }
+  finish();
+  return games;
+}
 
-  const movetext = text
-    .replace(/^\s*\[.*\]\s*$/gm, ' ')
-    .replace(/\{[^}]*\}/g, ' ')
-    .replace(/;[^\n]*/g, ' ');
-  const tokens = movetext.match(/\(|\)|[^\s()]+/g) ?? [];
+/** How many games a PGN text holds, for offering a choice before importing. */
+export function countGames(text: string): number {
+  if (text.length > MAX_IMPORT_CHARS) return 0;
+  return splitGames(tokenize(text)).length;
+}
+
+/**
+ * Parses one game of a PGN (the first by default), including nested variations (RAV), comments and NAGs, which are
+ * kept on the tree so they survive a later export. Headers come from the same game as the moves. Moves are checked
+ * with chess.js; the first illegal move stops the import with an error naming it.
+ */
+export function parsePgn(text: string, gameIndex = 0): ParsedPgn {
+  if (text.length > MAX_IMPORT_CHARS) throw new ImportError('That PGN is too large (limit 200 KB).');
+  const games = splitGames(tokenize(text));
+  if (games.length === 0) throw new ImportError('No moves found in that PGN.');
+  if (gameIndex < 0 || gameIndex >= games.length) throw new ImportError('There is no game with that number in the PGN.');
+  const tokens = games[gameIndex];
+
+  const headers: Record<string, string> = {};
+  for (const t of tokens) if (t.kind === 'header') headers[t.key] = t.value;
 
   let startFen: string;
   try {
@@ -47,42 +123,68 @@ export function parsePgn(text: string): ParsedPgn {
     throw e instanceof ImportError ? e : new ImportError('Invalid FEN header.');
   }
   let tree = createTree(startFen, [], false);
-  // Stack of "where to return after the variation closes" and "where the variation starts".
   const stack: { resume: string; branchFrom: string }[] = [];
   let current = tree.rootId;
   let lastParent = tree.rootId; // parent of the last move played, where an opening "(" branches from
+  let pendingPre: string | null = null; // a comment waiting for the next move (start of a variation)
+  let atLineStart = true;
 
-  for (const token of tokens) {
-    if (token === '(') {
-      stack.push({ resume: current, branchFrom: lastParent });
-      current = lastParent;
-      continue;
+  const update = (id: string, change: (n: AnalysisTree['nodes'][string]) => Partial<AnalysisTree['nodes'][string]>) => {
+    const node = tree.nodes[id];
+    tree = { ...tree, nodes: { ...tree.nodes, [id]: { ...node, ...change(node) } } };
+  };
+  const join = (a: string | undefined, b: string) => (a ? `${a} ${b}` : b);
+
+  for (const t of tokens) {
+    switch (t.kind) {
+      case 'header':
+      case 'result':
+        break;
+      case 'open':
+        stack.push({ resume: current, branchFrom: lastParent });
+        current = lastParent;
+        atLineStart = true;
+        break;
+      case 'close': {
+        const frame = stack.pop();
+        if (!frame) throw new ImportError('Unbalanced parentheses in the PGN.');
+        current = frame.resume;
+        lastParent = tree.nodes[current].parentId ?? tree.rootId;
+        pendingPre = null;
+        atLineStart = false;
+        break;
+      }
+      case 'comment':
+        if (!t.text) break;
+        if (current === tree.rootId && stack.length === 0) update(current, (n) => ({ comment: join(n.comment, t.text) }));
+        else if (atLineStart) pendingPre = pendingPre ? `${pendingPre} ${t.text}` : t.text;
+        else update(current, (n) => ({ comment: join(n.comment, t.text) }));
+        break;
+      case 'nag':
+        if (!atLineStart && current !== tree.rootId) update(current, (n) => ({ nags: [...(n.nags ?? []), t.value] }));
+        break;
+      case 'move': {
+        const fen = tree.nodes[current].fen;
+        let uci: string;
+        try {
+          const move = new Chess(fen).move(t.san);
+          uci = move.from + move.to + (move.promotion ?? '');
+        } catch {
+          throw new ImportError(`Illegal or unreadable move "${t.san}".`);
+        }
+        if (Object.keys(tree.nodes).length >= MAX_NODES) throw new ImportError('That PGN has too many moves to analyse.');
+        lastParent = current;
+        tree = treeReducer({ ...tree, currentId: current }, { type: 'play', uci });
+        current = tree.currentId;
+        const pre = pendingPre;
+        if (t.nags.length || pre) update(current, (n) => ({ nags: t.nags.length ? [...(n.nags ?? []), ...t.nags] : n.nags, preComment: pre ?? n.preComment }));
+        pendingPre = null;
+        atLineStart = false;
+        break;
+      }
     }
-    if (token === ')') {
-      const frame = stack.pop();
-      if (!frame) throw new ImportError('Unbalanced parentheses in the PGN.');
-      current = frame.resume;
-      lastParent = tree.nodes[current].parentId ?? tree.rootId;
-      continue;
-    }
-    if (/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token)) break;
-    if (/^\$\d+$/.test(token) || /^[!?]+$/.test(token)) continue;
-    const san = token.replace(/^\d+\.+/, '').replace(/[!?]+$/, '');
-    if (!san || /^\d+\.*$/.test(token)) continue;
-    const fen = tree.nodes[current].fen;
-    let uci: string;
-    try {
-      const move = new Chess(fen).move(san);
-      uci = move.from + move.to + (move.promotion ?? '');
-    } catch {
-      throw new ImportError(`Illegal or unreadable move "${san}".`);
-    }
-    if (Object.keys(tree.nodes).length >= MAX_NODES) throw new ImportError('That PGN has too many moves to analyse.');
-    lastParent = current;
-    tree = treeReducer({ ...tree, currentId: current }, { type: 'play', uci });
-    current = tree.currentId;
   }
   if (stack.length) throw new ImportError('Unbalanced parentheses in the PGN.');
   if (Object.keys(tree.nodes).length === 1 && !headers.FEN) throw new ImportError('No moves found in that PGN.');
-  return { tree: { ...tree, currentId: tree.rootId, preferred: {} }, headers };
+  return { tree: { ...tree, currentId: tree.rootId, preferred: {} }, headers, gameIndex, gameCount: games.length };
 }

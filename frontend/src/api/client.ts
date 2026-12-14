@@ -1,6 +1,6 @@
 import { downloadText } from '../lib/download';
 import { getPlayerToken } from '../lib/playerToken';
-import type { Color, CreateGameRequest, GameSummary, GameView, Stats } from './types';
+import type { Color, CreateGameRequest, GameSummary, GameView, RoomView, Stats } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -61,7 +61,7 @@ export const api = {
   declineDraw: (id: string, color?: Color) => request<GameView>('POST', `/api/games/${id}/draw/decline`, { color }),
   claimDraw: (id: string) => request<GameView>('POST', `/api/games/${id}/draw/claim`),
   flag: (id: string) => request<GameView>('POST', `/api/games/${id}/flag`),
-  getRoom: (code: string) => request<GameView>('GET', `/api/rooms/${encodeURIComponent(code)}`),
+  getRoom: (code: string) => request<RoomView>('GET', `/api/rooms/${encodeURIComponent(code)}`),
   joinRoom: (code: string, playerName: string) =>
     request<GameView>('POST', `/api/rooms/${encodeURIComponent(code)}/join`, { playerName }),
   /** Games are private to their players, so the PGN is fetched with the player token and saved from memory. */

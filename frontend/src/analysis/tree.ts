@@ -27,6 +27,12 @@ export interface TreeNode {
   color: 'w' | 'b' | null;
   mainline: boolean;
   collapsed: boolean;
+  /** PGN annotations kept from an import so they survive a later export. */
+  nags?: number[];
+  /** Comment after this move (or, on the root, before the first move). */
+  comment?: string;
+  /** Comment written before this move, e.g. at the start of a variation. */
+  preComment?: string;
 }
 
 export interface AnalysisTree {
@@ -344,28 +350,50 @@ export function moveToken(node: TreeNode, forceNumber: boolean): string {
 
 /**
  * Writes the tree as PGN movetext with RAV: each alternative is printed in parentheses right after the move it
- * replaces. In a locked tree, lines that start after the game's final move have no move to be an alternative to, so
- * they are left out (documented limitation).
+ * replaces. Comments and NAGs are written where they were imported. In a locked tree, lines that start after the
+ * game's final move have no move to be an alternative to, so they are left out here and exported separately by
+ * {@link continuationPgn}.
  */
 export function toMovetext(tree: AnalysisTree): string {
+  return movetextFrom(tree, tree.rootId, tree.locked);
+}
+
+function movetextFrom(tree: AnalysisTree, startId: string, stopAtGameEnd: boolean): string {
   const out: string[] = [];
-  writeFrom(tree, tree.rootId, out, true);
+  const rootComment = tree.nodes[startId].comment;
+  if (startId === tree.rootId && rootComment) out.push(commentToken(rootComment));
+  writeFrom(tree, startId, out, true, stopAtGameEnd);
   return out.join(' ');
 }
 
-function writeFrom(tree: AnalysisTree, startId: string, out: string[], forceNumber: boolean) {
+function commentToken(text: string) {
+  return `{${text.replace(/}/g, ')')}}`;
+}
+
+/** A move with its number, NAGs and comments, as written in PGN. */
+function annotated(node: TreeNode, forceNumber: boolean): string {
+  const parts: string[] = [];
+  if (node.preComment) parts.push(commentToken(node.preComment));
+  parts.push(moveToken(node, forceNumber || !!node.preComment));
+  for (const nag of node.nags ?? []) parts.push(`$${nag}`);
+  if (node.comment) parts.push(commentToken(node.comment));
+  return parts.join(' ');
+}
+
+function writeFrom(tree: AnalysisTree, startId: string, out: string[], forceNumber: boolean, stopAtGameEnd: boolean) {
   let parent = tree.nodes[startId];
   let force = forceNumber;
   for (;;) {
     const kids = parent.children.map((c) => tree.nodes[c]);
     if (kids.length === 0) return;
     const main = kids[0];
-    if (tree.locked && parent.mainline && !main.mainline) return; // analysis after the final move
-    out.push(moveToken(main, force));
-    force = false;
+    if (stopAtGameEnd && parent.mainline && !main.mainline) return; // analysis after the final move
+    out.push(annotated(main, force));
+    // A comment interrupts the move pair, so a following Black move gets its number again.
+    force = !!main.comment;
     for (const alt of kids.slice(1)) {
-      const sub: string[] = [moveToken(alt, true)];
-      writeFrom(tree, alt.id, sub, false);
+      const sub: string[] = [annotated(alt, true)];
+      writeFrom(tree, alt.id, sub, !!alt.comment, false);
       out.push(`(${sub.join(' ')})`);
       force = true;
     }
@@ -373,17 +401,39 @@ function writeFrom(tree: AnalysisTree, startId: string, out: string[], forceNumb
   }
 }
 
+/** The final position of a locked game when the analysis continues past it; otherwise null. */
+export function continuationStart(tree: AnalysisTree): TreeNode | null {
+  if (!tree.locked) return null;
+  const last = mainline(tree).at(-1);
+  return last && last.children.length > 0 ? last : null;
+}
+
+/**
+ * Analysis played after the final move of a game, as its own PGN starting from the game's final position (SetUp and
+ * FEN headers). Writing it into the game's own PGN would make the game look longer than it was.
+ */
+export function continuationPgn(tree: AnalysisTree, headers: Record<string, string>): string | null {
+  const start = continuationStart(tree);
+  if (!start) return null;
+  return pgnDocument({ ...headers, SetUp: '1', FEN: start.fen }, movetextFrom(tree, start.id, false), '*');
+}
+
 export function toPgn(tree: AnalysisTree, headers: Record<string, string>, result = '*'): string {
   const rootFen = tree.nodes[tree.rootId].fen;
-  const all: Record<string, string> = { ...headers, Result: result };
+  const all: Record<string, string> = { ...headers };
   if (rootFen !== new Chess().fen()) {
     all.SetUp = '1';
     all.FEN = rootFen;
   }
+  return pgnDocument(all, toMovetext(tree), result);
+}
+
+function pgnDocument(headers: Record<string, string>, movetext: string, result: string): string {
+  const all: Record<string, string> = { ...headers, Result: result };
   const head = Object.entries(all)
     .map(([k, v]) => `[${k} "${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"]`)
     .join('\n');
-  const body = `${toMovetext(tree)} ${result}`.trim();
+  const body = `${movetext} ${result}`.trim();
   return `${head}\n\n${wrap(body, 80)}\n`;
 }
 

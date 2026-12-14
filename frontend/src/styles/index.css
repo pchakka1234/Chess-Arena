@@ -1084,6 +1084,8 @@ button {
 }
 
 .board-frame {
+  /* Own stacking context: the board library's arrows and drag layer must never paint over the header or popovers. */
+  isolation: isolate;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -1751,6 +1753,24 @@ button {
   color: var(--text);
   background: var(--surface-3);
   opacity: 1;
+}
+
+/* Line tools stay out of the way until the line is hovered or a tool has keyboard focus; touch screens always show them. */
+.tree-line-tools {
+  display: inline-flex;
+  gap: 1px;
+}
+
+@media (hover: hover) {
+  .tree-line-tools {
+    opacity: 0;
+    transition: opacity 0.12s var(--ease);
+  }
+
+  .tree-line:hover > .tree-line-tools,
+  .tree-line-tools:focus-within {
+    opacity: 1;
+  }
 }
 
 /* Move quality marks */

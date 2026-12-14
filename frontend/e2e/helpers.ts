@@ -37,12 +37,12 @@ export async function playViaApi(page: Page, gameId: string, moves: string[]) {
   await page.evaluate(
     async ({ id, ucis }) => {
       const token = localStorage.getItem('chess-arena.player-token')!;
-      let game: { ply: number } = await (await fetch(`/api/games/${id}`, { headers: { 'X-Player-Token': token } })).json();
+      let game: { ply: number; version: number } = await (await fetch(`/api/games/${id}`, { headers: { 'X-Player-Token': token } })).json();
       for (const uci of ucis) {
         const res = await fetch(`/api/games/${id}/moves`, {
           method: 'POST',
           headers: { 'X-Player-Token': token, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uci, expectedPly: game.ply }),
+          body: JSON.stringify({ uci, expectedPly: game.ply, expectedVersion: game.version }),
         });
         game = await res.json();
       }
