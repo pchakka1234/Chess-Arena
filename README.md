@@ -320,8 +320,9 @@ transcripts/  AI transcripts: Claude conversation, full agent transcript, QA age
 ## 9. Development process
 
 Built with Claude Code, with ChatGPT used to review and plan the later rounds. [docs/DEVELOPMENT_LOG.md](docs/DEVELOPMENT_LOG.md)
-is the timeline, taken only from git, `date` and the GitHub Actions API: about 4 h 21 min of counted wall-clock time,
-breaks and waits excluded. [transcripts/](transcripts/README.md) holds the conversation, the full agent transcript
+is the timeline, taken only from git, `date` and the GitHub Actions API: about 4 h 21 min of counted wall-clock time
+(breaks and waits excluded), of which Pardhav estimates about 3 h 40–50 min was actual working time; the log
+explains the difference. [transcripts/](transcripts/README.md) holds the conversation, the full agent transcript
 with tool calls, the six QA agents' transcripts and the ChatGPT review excerpts, with redactions marked.
 
 ## 10. Licenses and credits

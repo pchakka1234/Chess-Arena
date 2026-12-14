@@ -85,4 +85,16 @@ roughly **2 h 55 min** of wall-clock time up to 23:43. The transcript work and t
 roughly **4 h 21 min** in all up to 08:10. Every end time is from git, `date` or the GitHub Actions API. The first row includes the
 disk-full and Docker restart stalls, which weren't timed separately.
 
-Pardhav will check this breakdown against their own records.
+## Recorded timeline and estimated working time
+
+The two numbers above and below measure different things, and both are given here.
+
+- **Recorded session timeline: about 4 h 21 min.** This is the sum of the counted rows above. Every start and end
+  time comes from git, `date`, the GitHub Actions API or a message timestamp, and none of them has been changed.
+  Breaks and the waits marked "not counted" are already left out.
+- **Pardhav's estimate of actual working time: about 3 h 40–50 min.** Some counted rows still include idle time:
+  stretches where the work was already finished (a build, a test run, a CI run or Claude's reply) but Pardhav hadn't
+  yet looked at the result or answered. Those moments weren't recorded separately, so they can't be subtracted
+  row by row. This figure is Pardhav's own estimate, not a measurement.
+
+The difference between the two, roughly 30–40 minutes, is that unrecorded idle time inside the counted rows.
